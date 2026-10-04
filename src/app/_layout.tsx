@@ -26,6 +26,7 @@ GoogleSignin.configure({
 // classic expo-router auth-guard pattern (segments + replace).
 function useProtectedRoute() {
   const status = useAuth((s) => s.status);
+  const account = useAuth((s) => s.account);
   const segments = useSegments();
   const router = useRouter();
 
@@ -42,8 +43,11 @@ function useProtectedRoute() {
       router.replace('/(onboarding)');
     } else if (status === 'ready' && (inAuth || inOnboarding)) {
       router.replace('/(tabs)');
+    } else if (account === 'guest' && root === 'friends') {
+      // Friends are server-side; a guest has no account to befriend.
+      router.replace('/(tabs)');
     }
-  }, [status, segments, router]);
+  }, [status, account, segments, router]);
 }
 
 export default function RootLayout() {

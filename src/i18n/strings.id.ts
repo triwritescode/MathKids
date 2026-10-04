@@ -107,6 +107,18 @@ export const strings = {
   profileSaveError: 'Gagal menyimpan profil. Periksa koneksi lalu coba lagi.',
   authVersion: (version: string) => `v${version}`,
   authMadeWithLove: 'Made with Love',
+  authGuestButton: 'Main sebagai Tamu',
+  authGuestHint: 'Progres tamu hanya tersimpan di perangkat ini.',
+
+  // Guest mode (Pengguna)
+  tamu: 'Tamu',
+  simpanProgresJudul: 'Simpan progresmu',
+  simpanProgresIsi:
+    'Masuk dengan Google agar progresmu aman dan bisa dipakai di perangkat lain.',
+  simpanProgresTombol: 'Simpan dengan Google',
+  keluarTamuJudul: 'Keluar dari mode tamu?',
+  keluarTamuKonfirmasi:
+    'Progres, berlian, dan stiker di perangkat ini akan hilang. Masuk dengan Google dulu jika ingin menyimpannya.',
 
   // Onboarding
   onboardingProgress: (step: number, total: number) => `Langkah ${step} dari ${total}`,

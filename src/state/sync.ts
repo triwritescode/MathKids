@@ -326,24 +326,35 @@ function scheduleDebouncedSync() {
 }
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────────
-/** Start syncing this user's progress. Idempotent per uid; call once signed in. */
-export function startProgressSync(userId: string): Promise<void> {
+/**
+ * Start syncing this user's progress. Idempotent per uid; call once signed in.
+ *
+ * `adoptLocal`: the local store holds a guest's progress that now belongs to
+ * this account (guest → Google upgrade). Keep it instead of treating it as a
+ * previous account's leftovers, and force the merge + full push so it reaches
+ * the server.
+ */
+export function startProgressSync(
+  userId: string,
+  opts: { adoptLocal?: boolean } = {}
+): Promise<void> {
   if (uid === userId) return Promise.resolve();
   if (starting?.userId === userId) return starting.promise;
-  const promise = doStart(userId).finally(() => {
+  const promise = doStart(userId, opts.adoptLocal ?? false).finally(() => {
     if (starting?.promise === promise) starting = null;
   });
   starting = { userId, promise };
   return promise;
 }
 
-async function doStart(userId: string): Promise<void> {
+async function doStart(userId: string, adoptLocal: boolean): Promise<void> {
   if (uid) await stopProgressSync(); // account switch without an explicit sign-out
 
   // If a different account used this device last, drop its leftover local
-  // progress so accounts never bleed into each other.
+  // progress so accounts never bleed into each other — unless the local
+  // progress is a guest's being adopted by this account.
   const lastUid = await AsyncStorage.getItem(LAST_UID_KEY);
-  if (lastUid && lastUid !== userId) useProgress.getState().resetProgress();
+  if (!adoptLocal && lastUid && lastUid !== userId) useProgress.getState().resetProgress();
   void AsyncStorage.setItem(LAST_UID_KEY, userId);
 
   let stored: Record<string, OutboxItem> = {};
@@ -352,7 +363,9 @@ async function doStart(userId: string): Promise<void> {
   } catch {
     stored = {};
   }
-  const wasPulled = (await AsyncStorage.getItem(pulledKey(userId))) === '1';
+  // Adopting guest progress always re-runs the first-pull path, so the merged
+  // state gets its one-time full push.
+  const wasPulled = !adoptLocal && (await AsyncStorage.getItem(pulledKey(userId))) === '1';
 
   uid = userId;
   outbox = stored;

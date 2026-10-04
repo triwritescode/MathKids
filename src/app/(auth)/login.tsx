@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import { Image } from 'expo-image';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeInUp } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -14,6 +14,8 @@ const appVersion = Constants.expoConfig?.version ?? '1.0.5';
 
 export default function Login() {
   const error = useAuth((s) => s.error);
+  const signingIn = useAuth((s) => s.signingIn);
+  const continueAsGuest = useAuth((s) => s.continueAsGuest);
 
   return (
     <View style={styles.root}>
@@ -31,6 +33,18 @@ export default function Login() {
 
             <Animated.View entering={FadeInUp.delay(450).duration(600)} style={styles.actions}>
               <GoogleSigninButton />
+              <Pressable
+                onPress={continueAsGuest}
+                disabled={signingIn}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.guestButton, pressed && styles.guestPressed]}>
+                <ThemedText type="smallBold" style={styles.guestLabel}>
+                  {strings.authGuestButton}
+                </ThemedText>
+              </Pressable>
+              <ThemedText type="small" style={styles.guestHint}>
+                {strings.authGuestHint}
+              </ThemedText>
               {error ? (
                 <Animated.View entering={FadeIn}>
                   <ThemedText type="small" style={styles.error}>
@@ -90,6 +104,28 @@ const styles = StyleSheet.create({
   actions: {
     width: '100%',
     gap: Spacing.three,
+  },
+  guestButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 999,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    paddingVertical: Spacing.three,
+    paddingHorizontal: Spacing.four,
+  },
+  guestPressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.98 }],
+  },
+  guestLabel: {
+    color: '#FFFFFF',
+    fontSize: 16,
+  },
+  guestHint: {
+    color: '#FFFFFF',
+    opacity: 0.85,
+    textAlign: 'center',
   },
   error: {
     color: '#FFE1E1',

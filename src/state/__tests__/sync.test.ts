@@ -106,3 +106,40 @@ describe('startProgressSync', () => {
     expect(pulls).toHaveLength(1);
   });
 });
+
+describe('adoptLocal (guest → Google upgrade)', () => {
+  // A previous account's id is still recorded on this device; without
+  // adoptLocal that counts as "another account's leftovers" and is wiped.
+  beforeEach(() => AsyncStorage.setItem('lm-sync:lastUid', 'previous-user'));
+
+  it('keeps local progress and pushes it to the new account', async () => {
+    useProgress.setState({ activeDates: ['2026-10-01'], diamondsEarned: 30, diamonds: 30 });
+
+    await startProgressSync(U, { adoptLocal: true });
+    await flushPromises();
+
+    expect(useProgress.getState().activeDates).toEqual(['2026-10-01']);
+    expect(useProgress.getState().diamondsEarned).toBe(30);
+    const days = mock.upserts.find((u) => u.table === 'active_days');
+    expect(days?.rows[0]).toMatchObject({ id: `${U}:2026-10-01`, user_id: U });
+  });
+
+  it('still forces the first-pull full push when this account synced here before', async () => {
+    await AsyncStorage.setItem(`lm-sync:pulled:${U}`, '1');
+    useProgress.setState({ activeDates: ['2026-10-01'] });
+
+    await startProgressSync(U, { adoptLocal: true });
+    await flushPromises();
+
+    expect(mock.upserts.map((u) => u.table)).toContain('active_days');
+  });
+
+  it('wipes a previous account\'s progress without adoptLocal', async () => {
+    useProgress.setState({ activeDates: ['2026-10-01'] });
+
+    await startProgressSync(U);
+    await flushPromises();
+
+    expect(useProgress.getState().activeDates).toEqual([]);
+  });
+});

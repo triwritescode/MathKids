@@ -31,7 +31,7 @@ function GoogleGlyph({ size = 20 }: { size?: number }) {
   );
 }
 
-export function GoogleSigninButton() {
+export function GoogleSigninButton({ label = strings.authGoogleButton }: { label?: string } = {}) {
   const signInWithGoogle = useAuth((s) => s.signInWithGoogle);
   const signingIn = useAuth((s) => s.signingIn);
 
@@ -59,7 +59,7 @@ export function GoogleSigninButton() {
         <>
           <GoogleGlyph />
           <ThemedText type="smallBold" style={styles.label}>
-            {strings.authGoogleButton}
+            {label}
           </ThemedText>
         </>
       )}

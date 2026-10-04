@@ -110,12 +110,19 @@ gates progression).
   happens only *after* the first successful pull, so a fresh install can't blind-overwrite newer
   server state with empty local state. Also caches a profile snapshot in AsyncStorage so a
   returning onboarded user resolves to `ready` while offline.
-- `auth.ts` — `useAuth`: Supabase session + profile (first/last/age), drives `AuthStatus`
+- `auth.ts` — `useAuth`: identity + profile (first/last/age), drives `AuthStatus`
   (`loading | signedOut | needsOnboarding | ready`) that `src/app/_layout.tsx`'s router guard
-  reads to redirect between `(auth)`, `(onboarding)`, and `(tabs)` route groups. Google sign-in
-  is native-only (requires dev build, not Expo Go) via `@react-native-google-signin/google-signin`
-  + Supabase `signInWithIdToken`. Calls `startProgressSync`/`stopProgressSync` around session
-  changes.
+  reads to redirect between `(auth)`, `(onboarding)`, and `(tabs)` route groups. Two account
+  kinds (`account`): **guest** ("Main sebagai Tamu") — no Supabase session, fully offline, no
+  sync/friends; profile stored locally by `guest.ts` (`lm-auth:guest`) — and **google** —
+  Supabase session via native Google sign-in (`src/lib/google-auth.ts` wrapper, requires dev
+  build, not Expo Go) + `signInWithIdToken`. A guest signs in with Google from Pengguna to save
+  progress / use other devices: a guest record next to a session means "upgrade", so
+  `resolveSession` calls `startProgressSync(uid, { adoptLocal: true })` (skips the
+  previous-account reset, forces merge + full push) and only then clears the guest record. A
+  new account inherits the guest profile; an existing account's profile wins and progress is
+  merged. Guest sign-out wipes local progress (UI confirms). Calls
+  `startProgressSync`/`stopProgressSync` around session changes.
 
 ### Routing (`src/app/`, Expo Router, typed routes enabled)
 

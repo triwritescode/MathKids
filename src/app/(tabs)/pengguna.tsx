@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import {
   ChevronRight,
+  CloudUpload,
   Crown,
   Flame,
   Footprints,
@@ -23,6 +24,7 @@ import { memo, ReactNode, useMemo } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { GoogleSigninButton } from '@/components/google-signin-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { DiamondColor, StreakColor } from '@/constants/labs';
@@ -52,7 +54,21 @@ export default function Pengguna() {
   const profile = useAuth((s) => s.profile);
   const signOut = useAuth((s) => s.signOut);
   const deleteAccount = useAuth((s) => s.deleteAccount);
+  const isGuest = useAuth((s) => s.account === 'guest');
+  const authError = useAuth((s) => s.error);
   const streak = useCurrentStreak();
+
+  // A guest's progress exists only on this device — leaving guest mode loses it.
+  function confirmSignOut() {
+    if (!isGuest) {
+      void signOut();
+      return;
+    }
+    Alert.alert(strings.keluarTamuJudul, strings.keluarTamuKonfirmasi, [
+      { text: strings.batal, style: 'cancel' },
+      { text: strings.signOut, style: 'destructive', onPress: () => void signOut() },
+    ]);
+  }
 
   // Irreversible — always behind a destructive confirmation.
   function confirmDeleteAccount() {
@@ -123,6 +139,7 @@ export default function Pengguna() {
             {age !== null ? (
               <ThemedText style={styles.heroAge}>{strings.ageYears(age)}</ThemedText>
             ) : null}
+            {isGuest ? <ThemedText style={styles.heroAge}>{strings.tamu}</ThemedText> : null}
           </View>
 
           <View style={styles.body}>
@@ -131,8 +148,12 @@ export default function Pengguna() {
               <Stat icon={<Flame color={StreakColor} fill={StreakColor} size={22} />} value={`${streak}`} label={strings.labelStreak} theme={theme} />
               <View style={[styles.statDivider, { backgroundColor: theme.backgroundSelected }]} />
               <Stat icon={<Gem color={DiamondColor} fill={DiamondColor} size={22} />} value={diamonds.toLocaleString('id-ID')} label={strings.labelDiamonds} theme={theme} />
-              <View style={[styles.statDivider, { backgroundColor: theme.backgroundSelected }]} />
-              <Stat icon={<Users color={AccentColor} size={22} />} value={`${friends.length}`} label={strings.labelTeman} theme={theme} />
+              {isGuest ? null : (
+                <>
+                  <View style={[styles.statDivider, { backgroundColor: theme.backgroundSelected }]} />
+                  <Stat icon={<Users color={AccentColor} size={22} />} value={`${friends.length}`} label={strings.labelTeman} theme={theme} />
+                </>
+              )}
             </View>
 
             {/* Karakterku */}
@@ -162,116 +183,143 @@ export default function Pengguna() {
               </View>
             </View>
 
-            {/* Teman */}
-            <SectionHeader
-              title={strings.teman}
-              theme={theme}
-              badge={incomingCount > 0 ? `${incomingCount}` : undefined}
-            />
-            <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
-              <Pressable
-                onPress={() => router.push('/friends')}
-                accessibilityRole="button"
-                accessibilityLabel={strings.daftarTeman}
-                style={({ pressed }) => [styles.friendRow, pressed && styles.pressed]}>
-                {friendAvatars.length > 0 ? (
-                  <View style={styles.friendAvatars}>
-                    {friendAvatars.map((f, i) => (
-                      <View
-                        key={f.id}
-                        style={[
-                          styles.friendAvatar,
-                          { backgroundColor: f.color, marginLeft: i === 0 ? 0 : -12, borderColor: theme.backgroundElement },
-                        ]}>
-                        <ThemedText type="smallBold" style={styles.friendInitial}>
-                          {f.initial}
-                        </ThemedText>
-                      </View>
-                    ))}
-                  </View>
-                ) : (
-                  <View style={[styles.friendAvatar, styles.friendAvatarEmpty, { borderColor: theme.backgroundSelected }]}>
-                    <Users color={theme.textSecondary} size={20} />
-                  </View>
-                )}
-                <View style={styles.friendText}>
-                  <ThemedText type="smallBold" style={styles.cardTitle}>
-                    {strings.temanCount(friends.length)}
-                  </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {incomingCount > 0 ? strings.permintaanMasuk : strings.temanKosong}
-                  </ThemedText>
-                </View>
-                <ChevronRight color={theme.textSecondary} size={20} strokeWidth={2.4} />
-              </Pressable>
-              <Pressable
-                onPress={() => router.push('/friends/add')}
-                accessibilityRole="button"
-                accessibilityLabel={strings.tambahTeman}
-                style={({ pressed }) => [styles.addFriendBtn, pressed && styles.pressed]}
-                hitSlop={6}>
-                <UserPlus color="#fff" size={18} strokeWidth={2.4} />
-                <ThemedText type="smallBold" style={styles.addFriendText}>
-                  {strings.tambahTeman}
-                </ThemedText>
-              </Pressable>
-            </View>
-
-            {/* Runtunan Teman */}
-            <SectionHeader
-              title={strings.runtunanTeman}
-              theme={theme}
-              badge={streakFriends.length > 0 ? `${streakFriends.length}` : undefined}
-            />
-            <Pressable
-              onPress={() => router.push('/friends')}
-              accessibilityRole="button"
-              accessibilityLabel={strings.runtunanTeman}
-              style={({ pressed }) => [
-                styles.card,
-                { backgroundColor: theme.backgroundElement },
-                pressed && styles.pressed,
-              ]}>
-              {streakFriends.length === 0 ? (
-                <View style={styles.stickerEmpty}>
+            {isGuest ? (
+              /* Simpan progres: guest → Google upgrade */
+              <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
+                <View style={styles.saveRow}>
                   <View style={styles.stickerEmptyIcon}>
-                    <Flame color={StreakColor} size={22} fill={StreakColor} />
+                    <CloudUpload color={AccentColor} size={22} strokeWidth={2.4} />
                   </View>
-                  <ThemedText type="small" themeColor="textSecondary" style={styles.stickerEmptyText}>
-                    {strings.runtunanBelum}
-                  </ThemedText>
-                </View>
-              ) : (
-                streakFriends.slice(0, 5).map((f) => (
-                  <View key={f.friend_id} style={styles.streakRow}>
-                    <View style={[styles.streakAvatar, { backgroundColor: avatarColor(f.friend_id) }]}>
-                      <ThemedText type="smallBold" style={styles.friendInitial}>
-                        {(f.first_name.trim()[0] ?? '?').toUpperCase()}
-                      </ThemedText>
-                    </View>
-                    <ThemedText type="smallBold" style={styles.streakName} numberOfLines={1}>
-                      {`${f.first_name} ${f.last_name}`.trim()}
+                  <View style={styles.friendText}>
+                    <ThemedText type="smallBold" style={styles.cardTitle}>
+                      {strings.simpanProgresJudul}
                     </ThemedText>
-                    <View
-                      style={[
-                        styles.streakPill,
-                        { backgroundColor: f.sharedToday ? `${StreakColor}22` : theme.backgroundSelected },
-                      ]}>
-                      <Flame
-                        color={f.sharedToday ? StreakColor : theme.textSecondary}
-                        fill={f.sharedToday ? StreakColor : 'transparent'}
-                        size={15}
-                      />
-                      <ThemedText
-                        type="smallBold"
-                        style={{ fontSize: 13, color: f.sharedToday ? StreakColor : theme.textSecondary }}>
-                        {strings.runtunanHari(f.streak)}
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {strings.simpanProgresIsi}
+                    </ThemedText>
+                  </View>
+                </View>
+                <GoogleSigninButton label={strings.simpanProgresTombol} />
+                {authError ? (
+                  <ThemedText type="small" style={{ color: AccentColor }}>
+                    {authError}
+                  </ThemedText>
+                ) : null}
+              </View>
+            ) : (
+              <>
+                {/* Teman */}
+                <SectionHeader
+                  title={strings.teman}
+                  theme={theme}
+                  badge={incomingCount > 0 ? `${incomingCount}` : undefined}
+                />
+                <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
+                  <Pressable
+                    onPress={() => router.push('/friends')}
+                    accessibilityRole="button"
+                    accessibilityLabel={strings.daftarTeman}
+                    style={({ pressed }) => [styles.friendRow, pressed && styles.pressed]}>
+                    {friendAvatars.length > 0 ? (
+                      <View style={styles.friendAvatars}>
+                        {friendAvatars.map((f, i) => (
+                          <View
+                            key={f.id}
+                            style={[
+                              styles.friendAvatar,
+                              { backgroundColor: f.color, marginLeft: i === 0 ? 0 : -12, borderColor: theme.backgroundElement },
+                            ]}>
+                            <ThemedText type="smallBold" style={styles.friendInitial}>
+                              {f.initial}
+                            </ThemedText>
+                          </View>
+                        ))}
+                      </View>
+                    ) : (
+                      <View style={[styles.friendAvatar, styles.friendAvatarEmpty, { borderColor: theme.backgroundSelected }]}>
+                        <Users color={theme.textSecondary} size={20} />
+                      </View>
+                    )}
+                    <View style={styles.friendText}>
+                      <ThemedText type="smallBold" style={styles.cardTitle}>
+                        {strings.temanCount(friends.length)}
+                      </ThemedText>
+                      <ThemedText type="small" themeColor="textSecondary">
+                        {incomingCount > 0 ? strings.permintaanMasuk : strings.temanKosong}
                       </ThemedText>
                     </View>
-                  </View>
-                ))
-              )}
-            </Pressable>
+                    <ChevronRight color={theme.textSecondary} size={20} strokeWidth={2.4} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => router.push('/friends/add')}
+                    accessibilityRole="button"
+                    accessibilityLabel={strings.tambahTeman}
+                    style={({ pressed }) => [styles.addFriendBtn, pressed && styles.pressed]}
+                    hitSlop={6}>
+                    <UserPlus color="#fff" size={18} strokeWidth={2.4} />
+                    <ThemedText type="smallBold" style={styles.addFriendText}>
+                      {strings.tambahTeman}
+                    </ThemedText>
+                  </Pressable>
+                </View>
+
+                {/* Runtunan Teman */}
+                <SectionHeader
+                  title={strings.runtunanTeman}
+                  theme={theme}
+                  badge={streakFriends.length > 0 ? `${streakFriends.length}` : undefined}
+                />
+                <Pressable
+                  onPress={() => router.push('/friends')}
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.runtunanTeman}
+                  style={({ pressed }) => [
+                    styles.card,
+                    { backgroundColor: theme.backgroundElement },
+                    pressed && styles.pressed,
+                  ]}>
+                  {streakFriends.length === 0 ? (
+                    <View style={styles.stickerEmpty}>
+                      <View style={styles.stickerEmptyIcon}>
+                        <Flame color={StreakColor} size={22} fill={StreakColor} />
+                      </View>
+                      <ThemedText type="small" themeColor="textSecondary" style={styles.stickerEmptyText}>
+                        {strings.runtunanBelum}
+                      </ThemedText>
+                    </View>
+                  ) : (
+                    streakFriends.slice(0, 5).map((f) => (
+                      <View key={f.friend_id} style={styles.streakRow}>
+                        <View style={[styles.streakAvatar, { backgroundColor: avatarColor(f.friend_id) }]}>
+                          <ThemedText type="smallBold" style={styles.friendInitial}>
+                            {(f.first_name.trim()[0] ?? '?').toUpperCase()}
+                          </ThemedText>
+                        </View>
+                        <ThemedText type="smallBold" style={styles.streakName} numberOfLines={1}>
+                          {`${f.first_name} ${f.last_name}`.trim()}
+                        </ThemedText>
+                        <View
+                          style={[
+                            styles.streakPill,
+                            { backgroundColor: f.sharedToday ? `${StreakColor}22` : theme.backgroundSelected },
+                          ]}>
+                          <Flame
+                            color={f.sharedToday ? StreakColor : theme.textSecondary}
+                            fill={f.sharedToday ? StreakColor : 'transparent'}
+                            size={15}
+                          />
+                          <ThemedText
+                            type="smallBold"
+                            style={{ fontSize: 13, color: f.sharedToday ? StreakColor : theme.textSecondary }}>
+                            {strings.runtunanHari(f.streak)}
+                          </ThemedText>
+                        </View>
+                      </View>
+                    ))
+                  )}
+                </Pressable>
+              </>
+            )}
 
             {/* Stikerku */}
             <SectionHeader
@@ -316,7 +364,7 @@ export default function Pengguna() {
 
             {/* Sign out */}
             <Pressable
-              onPress={signOut}
+              onPress={confirmSignOut}
               accessibilityRole="button"
               accessibilityLabel={strings.signOut}
               style={({ pressed }) => [
@@ -328,17 +376,19 @@ export default function Pengguna() {
               <ThemedText type="smallBold">{strings.signOut}</ThemedText>
             </Pressable>
 
-            {/* Delete account (Play policy: in-app deletion) */}
-            <Pressable
-              onPress={confirmDeleteAccount}
-              accessibilityRole="button"
-              accessibilityLabel={strings.hapusAkun}
-              style={({ pressed }) => [styles.deleteAccount, pressed && styles.pressed]}>
-              <Trash2 color={AccentColor} size={16} />
-              <ThemedText type="small" style={{ color: AccentColor }}>
-                {strings.hapusAkun}
-              </ThemedText>
-            </Pressable>
+            {/* Delete account (Play policy: in-app deletion). A guest has no account. */}
+            {isGuest ? null : (
+              <Pressable
+                onPress={confirmDeleteAccount}
+                accessibilityRole="button"
+                accessibilityLabel={strings.hapusAkun}
+                style={({ pressed }) => [styles.deleteAccount, pressed && styles.pressed]}>
+                <Trash2 color={AccentColor} size={16} />
+                <ThemedText type="small" style={{ color: AccentColor }}>
+                  {strings.hapusAkun}
+                </ThemedText>
+              </Pressable>
+            )}
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -659,6 +709,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.two,
     paddingVertical: Spacing.one,
     borderRadius: 999,
+  },
+  saveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
   },
   friendText: {
     flex: 1,
