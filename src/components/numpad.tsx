@@ -1,8 +1,9 @@
 import * as Haptics from 'expo-haptics';
 import { Check, Delete } from 'lucide-react-native';
 import { memo } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
+import { PressableScale } from '@/components/motion/pressable-scale';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -33,42 +34,42 @@ function NumpadBase({ onDigit, onBackspace, onSubmit, submitDisabled, accentColo
   return (
     <View style={styles.grid}>
       {DIGITS.map((d) => (
-        <Pressable
+        <PressableScale
+        scaleTo={0.9}
           key={d}
           onPress={press(() => onDigit(d))}
           accessibilityRole="button"
           accessibilityLabel={strings.numpadDigit(d)}
-          style={({ pressed }) => [styles.key, keyStyle, pressed && styles.pressed]}>
+          style={[styles.key, keyStyle]}>
           <ThemedText style={styles.keyText}>{d}</ThemedText>
-        </Pressable>
+        </PressableScale>
       ))}
-      <Pressable
+      <PressableScale
+        scaleTo={0.9}
         onPress={press(onBackspace)}
         accessibilityRole="button"
         accessibilityLabel={strings.numpadBackspace}
-        style={({ pressed }) => [styles.key, keyStyle, pressed && styles.pressed]}>
+        style={[styles.key, keyStyle]}>
         <Delete color={theme.textSecondary} size={28} />
-      </Pressable>
-      <Pressable
+      </PressableScale>
+      <PressableScale
+        scaleTo={0.9}
         onPress={press(() => onDigit('0'))}
         accessibilityRole="button"
         accessibilityLabel={strings.numpadDigit('0')}
-        style={({ pressed }) => [styles.key, keyStyle, pressed && styles.pressed]}>
+        style={[styles.key, keyStyle]}>
         <ThemedText style={styles.keyText}>0</ThemedText>
-      </Pressable>
-      <Pressable
+      </PressableScale>
+      <PressableScale
+        scaleTo={0.9}
         onPress={press(onSubmit)}
         disabled={submitDisabled}
         accessibilityRole="button"
         accessibilityLabel={strings.numpadSubmit}
         accessibilityState={{ disabled: !!submitDisabled }}
-        style={({ pressed }) => [
-          styles.key,
-          { backgroundColor: accentColor, opacity: submitDisabled ? 0.4 : 1 },
-          pressed && styles.pressed,
-        ]}>
+        style={[styles.key, { backgroundColor: accentColor, opacity: submitDisabled ? 0.4 : 1 }]}>
         <Check color="#fff" size={32} strokeWidth={3} />
-      </Pressable>
+      </PressableScale>
     </View>
   );
 }
@@ -93,9 +94,5 @@ const styles = StyleSheet.create({
     fontSize: 28,
     lineHeight: 34,
     fontWeight: 700,
-  },
-  pressed: {
-    opacity: 0.6,
-    transform: [{ scale: 0.97 }],
   },
 });

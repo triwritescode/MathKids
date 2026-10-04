@@ -1,15 +1,18 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { ArrowLeft, Award, Brain, Calculator, Check, Lock, Star, Zap } from 'lucide-react-native';
-import { memo, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MasteryMeter } from '@/components/mastery-meter';
+import { PressableScale } from '@/components/motion/pressable-scale';
+import { PulseRing } from '@/components/motion/pulse-ring';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { LabColors } from '@/constants/labs';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { MaxContentWidth, Motion, Spacing } from '@/constants/theme';
 import { skillsForLevel, skillsForLab, levelsForLab } from '@/curriculum';
 import {
   currentLevel,
@@ -55,6 +58,15 @@ export default function PetaKeahlian() {
   const selectedSkills = skillsForLevel(lab, selectedLevel);
   const selectedPassed = progress.levelsPassed.includes(selectedLevel);
   const selectedReachable = selectedLevel <= activeLevel;
+  // "Start here": the first unlocked, not-yet-mastered skill of this level; once
+  // all are mastered, the level's exam (if ready) takes the highlight.
+  const nextSkillId = selectedReachable
+    ? selectedSkills.find((s) => isSkillUnlocked(progress, s) && masteryBand(progress.skills[s.id]?.mastery ?? 0) !== 'dikuasai')?.id
+    : undefined;
+
+  // Bring the highlighted step into view (long levels push it off-screen).
+  const scrollRef = useRef<ScrollView>(null);
+  const scrollToNext = (y: number) => scrollRef.current?.scrollTo({ y: Math.max(0, y - Spacing.five), animated: true });
 
   return (
     <ThemedView style={styles.container}>
@@ -130,22 +142,33 @@ export default function PetaKeahlian() {
           </ScrollView>
         </View>
 
-        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-          <View style={styles.timeline}>
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          {/* Keyed by level so switching tabs replays the entrance. */}
+          <View key={selectedLevel} style={styles.timeline}>
             <View
               style={[
                 styles.timelineLine,
                 { left: TIMELINE_COL_WIDTH / 2, borderColor: theme.backgroundSelected },
               ]}
             />
-            {selectedSkills.map((skill) => (
-              <TimelineNode key={skill.id} skill={skill} reachable={selectedReachable} />
+            {selectedSkills.map((skill, i) => (
+              <TimelineNode
+                key={skill.id}
+                skill={skill}
+                index={i}
+                reachable={selectedReachable}
+                isNext={skill.id === nextSkillId}
+                onNextLayout={scrollToNext}
+              />
             ))}
             <TimelineExamNode
               lab={lab}
               level={selectedLevel}
+              index={selectedSkills.length}
               passed={selectedPassed}
               reachable={selectedReachable}
+              highlight={!nextSkillId}
+              onNextLayout={scrollToNext}
             />
           </View>
         </ScrollView>
@@ -154,7 +177,19 @@ export default function PetaKeahlian() {
   );
 }
 
-const TimelineNode = memo(function TimelineNode({ skill, reachable }: { skill: Skill; reachable: boolean }) {
+type NodeMotionProps = {
+  index: number;
+  // Reports the row's y (within the timeline) when it is the highlighted step.
+  onNextLayout: (y: number) => void;
+};
+
+const TimelineNode = memo(function TimelineNode({
+  skill,
+  reachable,
+  isNext,
+  index,
+  onNextLayout,
+}: { skill: Skill; reachable: boolean; isNext: boolean } & NodeMotionProps) {
   const router = useRouter();
   const theme = useTheme();
   const progress = useProgress((s) => s.labs[skill.lab]);
@@ -166,61 +201,71 @@ const TimelineNode = memo(function TimelineNode({ skill, reachable }: { skill: S
   const TipeIcon = TIPE_ICON[skill.tipe];
 
   return (
-    <Pressable
-      disabled={!unlocked}
-      onPress={() => router.push(`/practice/${skill.lab}/${skill.id}`)}
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !unlocked }}
-      accessibilityLabel={`${skill.labelId}, ${!unlocked ? '—' : mastered ? 'Selesai' : `${mastery}%`}`}
-      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
-      <View style={styles.rowIconCol}>
+    <Animated.View
+      entering={FadeInDown.delay(index * Motion.stagger).duration(Motion.base)}
+      onLayout={isNext ? (e) => onNextLayout(e.nativeEvent.layout.y) : undefined}>
+      <PressableScale
+        disabled={!unlocked}
+        scaleTo={0.97}
+        onPress={() => router.push(`/practice/${skill.lab}/${skill.id}`)}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !unlocked }}
+        accessibilityLabel={`${skill.labelId}, ${!unlocked ? '—' : mastered ? 'Selesai' : `${mastery}%`}`}
+        style={styles.row}>
+        <View style={styles.rowIconCol}>
+          <View style={styles.nodeWrap}>
+            {isNext && <PulseRing color={colors.main} radius={NODE_SIZE / 2} />}
+            <View
+              style={[
+                styles.node,
+                { backgroundColor: theme.background },
+                !unlocked && { backgroundColor: theme.backgroundSelected },
+                unlocked && !mastered && { borderWidth: 3, borderColor: colors.main },
+                unlocked && mastered && { backgroundColor: colors.main, borderWidth: 0 },
+              ]}>
+              {!unlocked ? (
+                <Lock color={theme.textSecondary} size={18} />
+              ) : mastered ? (
+                <Animated.View entering={ZoomIn.delay(index * Motion.stagger + Motion.base).duration(Motion.base)}>
+                  <Check color="#fff" size={20} strokeWidth={3} />
+                </Animated.View>
+              ) : (
+                <TipeIcon color={colors.main} size={20} />
+              )}
+              {skill.isCore && (
+                <View
+                  style={[styles.coreBadge, { backgroundColor: unlocked ? '#F59E0B' : theme.backgroundSelected }]}>
+                  <Star color="#fff" fill="#fff" size={10} />
+                </View>
+              )}
+            </View>
+          </View>
+        </View>
+
         <View
           style={[
-            styles.node,
-            { backgroundColor: theme.background },
-            !unlocked && { backgroundColor: theme.backgroundSelected },
-            unlocked && !mastered && { borderWidth: 3, borderColor: colors.main },
-            unlocked && mastered && { backgroundColor: colors.main, borderWidth: 0 },
+            styles.card,
+            { backgroundColor: theme.backgroundElement },
+            unlocked && styles.cardShadow,
+            !unlocked && styles.cardLocked,
           ]}>
-          {!unlocked ? (
-            <Lock color={theme.textSecondary} size={18} />
-          ) : mastered ? (
-            <Check color="#fff" size={20} strokeWidth={3} />
-          ) : (
-            <TipeIcon color={colors.main} size={20} />
-          )}
-          {skill.isCore && (
-            <View
-              style={[styles.coreBadge, { backgroundColor: unlocked ? '#F59E0B' : theme.backgroundSelected }]}>
-              <Star color="#fff" fill="#fff" size={10} />
-            </View>
-          )}
-        </View>
-      </View>
-
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: theme.backgroundElement },
-          unlocked && styles.cardShadow,
-          !unlocked && styles.cardLocked,
-        ]}>
-        <View style={styles.cardMain}>
-          <ThemedText type="smallBold" themeColor={unlocked ? undefined : 'textSecondary'}>
-            {skill.labelId}
-          </ThemedText>
-          <ThemedText type="small" themeColor="textSecondary">
-            {TIPE_LABEL[skill.tipe]}
+          <View style={styles.cardMain}>
+            <ThemedText type="smallBold" themeColor={unlocked ? undefined : 'textSecondary'}>
+              {skill.labelId}
+            </ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {TIPE_LABEL[skill.tipe]}
+            </ThemedText>
+          </View>
+          <ThemedText
+            type="smallBold"
+            themeColor={unlocked ? undefined : 'textSecondary'}
+            style={mastered ? { color: colors.main } : undefined}>
+            {!unlocked ? '—' : mastered ? 'Selesai' : `${mastery}%`}
           </ThemedText>
         </View>
-        <ThemedText
-          type="smallBold"
-          themeColor={unlocked ? undefined : 'textSecondary'}
-          style={mastered ? { color: colors.main } : undefined}>
-          {!unlocked ? '—' : mastered ? 'Selesai' : `${mastery}%`}
-        </ThemedText>
-      </View>
-    </Pressable>
+      </PressableScale>
+    </Animated.View>
   );
 });
 
@@ -229,62 +274,75 @@ const TimelineExamNode = memo(function TimelineExamNode({
   level,
   passed,
   reachable,
+  highlight,
+  index,
+  onNextLayout,
 }: {
   lab: Operation;
   level: number;
   passed: boolean;
   reachable: boolean;
-}) {
+  highlight: boolean;
+} & NodeMotionProps) {
   const router = useRouter();
   const theme = useTheme();
   const progress = useProgress((s) => s.labs[lab]);
   const colors = LabColors[lab];
   const ready = reachable && !passed && isExamReady(progress, lab, level);
   const active = passed || ready;
+  const isNext = highlight && ready;
 
   return (
-    <Pressable
-      disabled={!ready}
-      onPress={() => router.push(`/exam/${lab}/${level}`)}
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !ready }}
-      accessibilityLabel={strings.ujian}
-      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
-      <View style={styles.rowIconCol}>
+    <Animated.View
+      entering={FadeInDown.delay(index * Motion.stagger).duration(Motion.base)}
+      onLayout={isNext ? (e) => onNextLayout(e.nativeEvent.layout.y) : undefined}>
+      <PressableScale
+        disabled={!ready}
+        scaleTo={0.97}
+        onPress={() => router.push(`/exam/${lab}/${level}`)}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !ready }}
+        accessibilityLabel={strings.ujian}
+        style={styles.row}>
+        <View style={styles.rowIconCol}>
+          <View style={[styles.nodeWrap, styles.examNodeWrap]}>
+            {isNext && <PulseRing color={colors.main} radius={EXAM_NODE_SIZE / 2} />}
+            <View
+              style={[
+                styles.node,
+                styles.examNode,
+                { backgroundColor: theme.background },
+                !active && { backgroundColor: theme.backgroundSelected },
+                ready && { borderWidth: 3, borderColor: colors.main },
+                passed && { backgroundColor: colors.main, borderWidth: 0 },
+              ]}>
+              {passed ? (
+                <Check color="#fff" size={24} strokeWidth={3} />
+              ) : (
+                <Award color={ready ? colors.main : theme.textSecondary} size={24} />
+              )}
+            </View>
+          </View>
+        </View>
+
         <View
           style={[
-            styles.node,
-            styles.examNode,
-            { backgroundColor: theme.background },
-            !active && { backgroundColor: theme.backgroundSelected },
-            ready && { borderWidth: 3, borderColor: colors.main },
-            passed && { backgroundColor: colors.main, borderWidth: 0 },
+            styles.card,
+            { backgroundColor: theme.backgroundElement },
+            active && styles.cardShadow,
+            !active && styles.cardLocked,
           ]}>
-          {passed ? (
-            <Check color="#fff" size={24} strokeWidth={3} />
-          ) : (
-            <Award color={ready ? colors.main : theme.textSecondary} size={24} />
-          )}
+          <View style={styles.cardMain}>
+            <ThemedText type="smallBold" themeColor={active ? undefined : 'textSecondary'} style={active && { color: colors.main }}>
+              {strings.ujian}
+            </ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {passed ? strings.ujianRules : ready ? strings.ujianReady : strings.ujianLocked(level)}
+            </ThemedText>
+          </View>
         </View>
-      </View>
-
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: theme.backgroundElement },
-          active && styles.cardShadow,
-          !active && styles.cardLocked,
-        ]}>
-        <View style={styles.cardMain}>
-          <ThemedText type="smallBold" themeColor={active ? undefined : 'textSecondary'} style={active && { color: colors.main }}>
-            {strings.ujian}
-          </ThemedText>
-          <ThemedText type="small" themeColor="textSecondary">
-            {passed ? strings.ujianRules : ready ? strings.ujianReady : strings.ujianLocked(level)}
-          </ThemedText>
-        </View>
-      </View>
-    </Pressable>
+      </PressableScale>
+    </Animated.View>
   );
 });
 
@@ -412,6 +470,14 @@ const styles = StyleSheet.create({
     width: TIMELINE_COL_WIDTH,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  nodeWrap: {
+    width: NODE_SIZE,
+    height: NODE_SIZE,
+  },
+  examNodeWrap: {
+    width: EXAM_NODE_SIZE,
+    height: EXAM_NODE_SIZE,
   },
   node: {
     width: NODE_SIZE,

@@ -66,3 +66,19 @@ export const MaxContentWidth = 800;
 
 // Active tab / brand accent (matches design reference).
 export const AccentColor = '#A90104';
+
+// Motion tokens. Springs use Reanimated's perceptual `duration` + `dampingRatio`
+// (lower ratio = bouncier). Every Reanimated animation follows the system
+// reduce-motion setting by default; JS-driven ones check useReducedMotion().
+export const Motion = {
+  press: { duration: 250, dampingRatio: 0.6 },
+  pop: { duration: 380, dampingRatio: 0.45 },
+  settle: { duration: 450, dampingRatio: 0.8 },
+  fast: 150,
+  base: 250,
+  slow: 600,
+  stagger: 60,
+} as const;
+
+export const CorrectColor = '#22C55E';
+export const ConfettiColors = ['#3B82F6', '#E800DD', '#22C55E', '#EAB308', '#F97316', '#A90104'] as const;

@@ -1,16 +1,33 @@
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { X } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { Gem, X } from 'lucide-react-native';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeInRight,
+  FadeInUp,
+  LinearTransition,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+  ZoomIn,
+} from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MasteryMeter } from '@/components/mastery-meter';
+import { AnswerLine } from '@/components/motion/answer-line';
+import { Confetti } from '@/components/motion/confetti';
+import { CountUp } from '@/components/motion/count-up';
+import { PressableScale } from '@/components/motion/pressable-scale';
 import { Numpad } from '@/components/numpad';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { LabColors } from '@/constants/labs';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { DiamondColor, LabColors, StreakColor } from '@/constants/labs';
+import { CorrectColor, MaxContentWidth, Motion, Spacing } from '@/constants/theme';
 import { createSampler, getSkill } from '@/curriculum';
 import { sessionDiamonds } from '@/curriculum/mastery';
 import { Operation, Question } from '@/curriculum/types';
@@ -19,6 +36,8 @@ import { strings } from '@/i18n/strings.id';
 import { useProgress } from '@/state/progress';
 
 const SESSION_SIZE = 10;
+// Correct answers in a row before the combo chip shows up.
+const COMBO_MIN = 3;
 
 type Phase = 'question' | 'correct' | 'wrong' | 'done';
 
@@ -42,6 +61,8 @@ export default function LatihanTerarah() {
   // difficulty, no repeats within a Latihan until the skill's pool is exhausted.
   const [sampler, setSampler] = useState(() => createSampler(skill));
   const [question, setQuestion] = useState<Question>(() => sampler.next());
+  // Bumped whenever a new question is shown — keys its entering animation.
+  const [questionKey, setQuestionKey] = useState(0);
   const [asked, setAsked] = useState(1); // fresh questions served
   const [answered, setAnswered] = useState(0);
   const [correctCount, setCorrectCount] = useState(0);
@@ -56,6 +77,14 @@ export default function LatihanTerarah() {
   // displayed total never shrinks mid-session (e.g. 12 -> 11).
   const [totalPlanned, setTotalPlanned] = useState(SESSION_SIZE);
 
+  // Question card feedback: a happy bounce when right, a soft nudge when wrong
+  // (never a harsh shake — mistakes are part of learning, specs §14).
+  const bounce = useSharedValue(1);
+  const nudge = useSharedValue(0);
+  const cardStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: nudge.value }, { scale: bounce.value }],
+  }));
+
   function submit() {
     if (!input) return;
     const correct = Number(input) === question.answer;
@@ -63,12 +92,22 @@ export default function LatihanTerarah() {
     setAnswered((n) => n + 1);
     if (correct) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      // .set() rather than .value= — React Compiler-safe mutation of a shared value.
+      bounce.set(withSequence(withTiming(1.08, { duration: 120 }), withSpring(1, Motion.pop)));
       setCorrectCount((n) => n + 1);
       setStreak((s) => s + 1);
       setMascotLine(pickLine(strings.mascotCorrect));
       setPhase('correct');
     } else {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      nudge.set(
+        withSequence(
+          withTiming(-8, { duration: 60 }),
+          withTiming(8, { duration: 60 }),
+          withTiming(-4, { duration: 60 }),
+          withTiming(0, { duration: 60 })
+        )
+      );
       setStreak(0);
       setMascotLine(pickLine(strings.mascotWrong));
       // Missed items re-queue in-session (once).
@@ -80,24 +119,43 @@ export default function LatihanTerarah() {
     }
   }
 
+  function showQuestion(next: Question, retry: boolean) {
+    setQuestion(next);
+    setQuestionKey((k) => k + 1);
+    setIsRetry(retry);
+    setPhase('question');
+  }
+
   function advance() {
     setInput('');
     setShowSteps(false);
     if (asked < SESSION_SIZE) {
-      setQuestion(sampler.next());
       setAsked((n) => n + 1);
-      setIsRetry(false);
-      setPhase('question');
+      showQuestion(sampler.next(), false);
     } else if (requeue.length > 0) {
       const [next, ...rest] = requeue;
       setRequeue(rest);
-      setQuestion(next);
-      setIsRetry(true);
-      setPhase('question');
+      showQuestion(next, true);
     } else {
       setPhase('done');
     }
   }
+
+  // Stable numpad callbacks so the memoized Numpad doesn't re-render on every
+  // keystroke. submit() closes over fresh state, so route it through a ref.
+  const submitRef = useRef(submit);
+  useLayoutEffect(() => {
+    submitRef.current = submit;
+  });
+  const onSubmit = useCallback(() => submitRef.current(), []);
+  const onDigit = useCallback(
+    (d: string) => {
+      if (phase !== 'question') return;
+      setInput((cur) => (cur.length < 6 ? cur + d : cur));
+    },
+    [phase]
+  );
+  const onBackspace = useCallback(() => setInput((cur) => cur.slice(0, -1)), []);
 
   // Correct answers advance automatically after a short beat.
   useEffect(() => {
@@ -124,58 +182,69 @@ export default function LatihanTerarah() {
     setMasteryStart(masteryNow);
     const fresh = createSampler(skill);
     setSampler(fresh);
-    setQuestion(fresh.next());
     setAsked(1);
     setAnswered(0);
     setCorrectCount(0);
     setStreak(0);
     setRequeue([]);
-    setIsRetry(false);
     setTotalPlanned(SESSION_SIZE);
     setInput('');
     setShowSteps(false);
-    setPhase('question');
+    showQuestion(fresh.next(), false);
   }
 
   if (phase === 'done') {
+    const reward = sessionDiamonds(correctCount, masteryStart);
+    // Celebrate the milestone that matters: the skill just became mastered.
+    const justMastered = masteryNow >= 100 && masteryStart < 100;
     return (
       <ThemedView style={styles.container}>
         <SafeAreaView style={[styles.safeArea, styles.doneWrap]}>
-          <View style={[styles.doneCard, { backgroundColor: theme.backgroundElement }]}>
+          <Animated.View
+            entering={ZoomIn.duration(Motion.base)}
+            style={[styles.doneCard, { backgroundColor: theme.backgroundElement }]}>
             <ThemedText type="subtitle" style={styles.doneTitle}>
-              {strings.sessionDone}
+              {justMastered ? strings.keahlianDikuasai : strings.sessionDone}
             </ThemedText>
-            <ThemedText themeColor="textSecondary">
-              {strings.sessionScore(correctCount, answered)}
-            </ThemedText>
+            <CountUp
+              value={correctCount}
+              from={0}
+              themeColor="textSecondary"
+              format={(n) => strings.sessionScore(n, answered)}
+            />
             <ThemedText type="smallBold" style={{ color: colors.main }}>
               {strings.masteryUp(masteryStart, masteryNow)}
             </ThemedText>
-            <MasteryMeter value={masteryNow} color={colors.main} />
+            <MasteryMeter value={masteryNow} from={masteryStart} color={colors.main} />
+            {reward > 0 && (
+              <Animated.View entering={FadeInUp.delay(Motion.slow).duration(Motion.base)} style={styles.rewardChip}>
+                <Gem color={DiamondColor} fill={DiamondColor} size={18} />
+                <CountUp
+                  type="smallBold"
+                  style={{ color: DiamondColor }}
+                  value={reward}
+                  from={0}
+                  format={strings.berlianDidapat}
+                />
+              </Animated.View>
+            )}
             <View style={styles.doneButtons}>
-              <Pressable
+              <PressableScale
                 onPress={restart}
-                style={({ pressed }) => [
-                  styles.button,
-                  { backgroundColor: theme.backgroundSelected },
-                  pressed && styles.pressed,
-                ]}>
+                style={[styles.button, { backgroundColor: theme.backgroundSelected }]}>
                 <ThemedText type="smallBold">{strings.ulangi}</ThemedText>
-              </Pressable>
-              <Pressable
+              </PressableScale>
+              <PressableScale
                 onPress={() => router.back()}
-                style={({ pressed }) => [
-                  styles.button,
-                  { backgroundColor: colors.main },
-                  pressed && styles.pressed,
-                ]}>
+                style={[styles.button, { backgroundColor: colors.main }]}>
                 <ThemedText type="smallBold" style={{ color: '#fff' }}>
                   {strings.selesai}
                 </ThemedText>
-              </Pressable>
+              </PressableScale>
             </View>
-          </View>
+          </Animated.View>
         </SafeAreaView>
+        {justMastered && <Confetti seed={correctCount + answered} />}
       </ThemedView>
     );
   }
@@ -204,20 +273,41 @@ export default function LatihanTerarah() {
         />
 
         <View style={styles.questionArea}>
-          <ThemedText style={styles.question}>
-            {question.prompt} = {input || '…'}
-          </ThemedText>
+          <View style={styles.comboSlot}>
+            {streak >= COMBO_MIN && (
+              <Animated.View
+                key={streak}
+                entering={ZoomIn.duration(Motion.base)}
+                style={[styles.combo, { backgroundColor: `${StreakColor}22` }]}>
+                <ThemedText type="smallBold" style={{ color: StreakColor }}>
+                  {strings.comboBeruntun(streak)}
+                </ThemedText>
+              </Animated.View>
+            )}
+          </View>
+
+          <Animated.View key={questionKey} entering={FadeInRight.duration(Motion.base)}>
+            <Animated.View style={cardStyle}>
+              <AnswerLine
+                prompt={question.prompt}
+                input={input}
+                answerColor={phase === 'correct' ? CorrectColor : undefined}
+              />
+            </Animated.View>
+          </Animated.View>
 
           {phase === 'correct' && (
-            <View style={[styles.banner, styles.bannerCorrect]}>
+            <Animated.View
+              entering={FadeInDown.duration(Motion.base)}
+              style={[styles.banner, styles.bannerCorrect]}>
               <ThemedText type="smallBold" style={styles.bannerTextCorrect}>
                 {strings.benar} {mascotLine}
               </ThemedText>
-            </View>
+            </Animated.View>
           )}
 
           {phase === 'wrong' && (
-            <View style={styles.wrongWrap}>
+            <Animated.View entering={FadeInDown.duration(Motion.base)} layout={LinearTransition} style={styles.wrongWrap}>
               <View style={[styles.banner, styles.bannerWrong]}>
                 <ThemedText type="smallBold" style={styles.bannerTextWrong}>
                   {strings.belumTepat} — {strings.jawabanBenar(question.answer)}
@@ -227,42 +317,34 @@ export default function LatihanTerarah() {
                 </ThemedText>
               </View>
               {showSteps ? (
-                <ScrollView
-                  style={[styles.steps, { backgroundColor: theme.backgroundElement }]}
-                  contentContainerStyle={styles.stepsContent}>
-                  <ThemedText type="small">{question.explanation}</ThemedText>
-                </ScrollView>
+                <Animated.View entering={FadeIn.duration(Motion.base)}>
+                  <ScrollView
+                    style={[styles.steps, { backgroundColor: theme.backgroundElement }]}
+                    contentContainerStyle={styles.stepsContent}>
+                    <ThemedText type="small">{question.explanation}</ThemedText>
+                  </ScrollView>
+                </Animated.View>
               ) : (
-                <Pressable
+                <PressableScale
                   onPress={() => setShowSteps(true)}
-                  style={({ pressed }) => [
-                    styles.button,
-                    { backgroundColor: theme.backgroundSelected },
-                    pressed && styles.pressed,
-                  ]}>
+                  style={[styles.button, { backgroundColor: theme.backgroundSelected }]}>
                   <ThemedText type="smallBold">{strings.lihatCaranya}</ThemedText>
-                </Pressable>
+                </PressableScale>
               )}
-              <Pressable
-                onPress={advance}
-                style={({ pressed }) => [
-                  styles.button,
-                  { backgroundColor: colors.main },
-                  pressed && styles.pressed,
-                ]}>
+              <PressableScale onPress={advance} style={[styles.button, { backgroundColor: colors.main }]}>
                 <ThemedText type="smallBold" style={{ color: '#fff' }}>
                   {strings.lanjut}
                 </ThemedText>
-              </Pressable>
-            </View>
+              </PressableScale>
+            </Animated.View>
           )}
         </View>
 
         <View style={styles.numpadWrap}>
           <Numpad
-            onDigit={(d) => phase === 'question' && input.length < 6 && setInput(input + d)}
-            onBackspace={() => setInput(input.slice(0, -1))}
-            onSubmit={submit}
+            onDigit={onDigit}
+            onBackspace={onBackspace}
+            onSubmit={onSubmit}
             submitDisabled={!input || phase !== 'question'}
             accentColor={colors.main}
           />
@@ -306,11 +388,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: Spacing.three,
   },
-  question: {
-    fontSize: 44,
-    lineHeight: 56,
-    fontWeight: 800,
-    textAlign: 'center',
+  // Fixed height so the chip appearing doesn't shift the question.
+  comboSlot: {
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  combo: {
+    borderRadius: 999,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one,
   },
   banner: {
     borderRadius: Spacing.three,
@@ -347,9 +434,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexGrow: 1,
   },
-  pressed: {
-    opacity: 0.7,
-  },
   numpadWrap: {
     paddingTop: Spacing.two,
   },
@@ -364,6 +448,16 @@ const styles = StyleSheet.create({
   doneTitle: {
     fontSize: 26,
     lineHeight: 32,
+  },
+  rewardChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: Spacing.one,
+    borderRadius: 999,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one,
+    backgroundColor: `${DiamondColor}18`,
   },
   doneButtons: {
     flexDirection: 'row',

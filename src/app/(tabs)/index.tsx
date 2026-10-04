@@ -1,16 +1,18 @@
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Gem } from 'lucide-react-native';
 import { memo } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MasteryMeter } from '@/components/mastery-meter';
+import { DiamondCounter } from '@/components/motion/diamond-counter';
+import { PressableScale } from '@/components/motion/pressable-scale';
 import { StreakCalendar } from '@/components/streak-calendar';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { LabColors } from '@/constants/labs';
-import { AccentColor, MaxContentWidth, Spacing } from '@/constants/theme';
+import { AccentColor, MaxContentWidth, Motion, Spacing } from '@/constants/theme';
 import { skillsForLab } from '@/curriculum';
 import { labMasteryPercent } from '@/curriculum/mastery';
 import { Operation, OPERATION_SYMBOL } from '@/curriculum/types';
@@ -33,24 +35,21 @@ export default function Beranda() {
             </ThemedText>
             <ThemedText style={styles.greetingSub}>{strings.greetingSub}</ThemedText>
           </View>
-          <View style={styles.diamondChip}>
-            <Gem color="#fff" fill="#fff" size={20} />
-            <ThemedText type="smallBold" style={styles.diamondChipText}>
-              {diamonds.toLocaleString('id-ID')}
-            </ThemedText>
-          </View>
+          <DiamondCounter value={diamonds} style={styles.diamondChip} textStyle={styles.diamondChipText} />
         </View>
 
         <View style={[styles.body, { paddingBottom: Spacing.three, gap: Spacing.five }]}>
-          <StreakCalendar />
+          <Animated.View entering={FadeInDown.duration(Motion.base)}>
+            <StreakCalendar />
+          </Animated.View>
 
           <View style={styles.labSection}>
             <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionTitle}>
               {strings.labList.toUpperCase()}
             </ThemedText>
             <View style={styles.grid}>
-              {LABS.map((lab) => (
-                <LabCard key={lab} lab={lab} />
+              {LABS.map((lab, i) => (
+                <LabCard key={lab} lab={lab} index={i} />
               ))}
             </View>
           </View>
@@ -60,38 +59,40 @@ export default function Beranda() {
   );
 }
 
-const LabCard = memo(function LabCard({ lab }: { lab: Operation }) {
+const LabCard = memo(function LabCard({ lab, index }: { lab: Operation; index: number }) {
   const router = useRouter();
   const progress = useProgress((s) => s.labs[lab]);
   const colors = LabColors[lab];
   const percent = labMasteryPercent(progress, skillsForLab(lab));
 
+  // Entering lives on a wrapper: the press scale animates the card's own transform.
   return (
-    <Pressable
-      onPress={() => router.push(`/lab/${lab}`)}
-      accessibilityRole="button"
-      accessibilityLabel={`${LAB_NAMES[lab]}, ${percent}%`}
-      style={({ pressed }) => [
-        styles.card,
-        { backgroundColor: colors.soft },
-        pressed && styles.cardPressed,
-      ]}>
-      <View style={[styles.symbolBadge, { backgroundColor: colors.main }]}>
-        <ThemedText style={styles.symbolText}>{OPERATION_SYMBOL[lab]}</ThemedText>
-      </View>
-      <ThemedText type="smallBold" style={styles.cardTitle}>
-        {LAB_NAMES[lab]}
-      </ThemedText>
-      <ThemedText type="small" style={styles.cardRank}>
-        {progress.rank}
-      </ThemedText>
-      <View style={styles.cardMeter}>
-        <MasteryMeter value={percent} color={colors.main} height={8} />
-        <ThemedText type="small" style={styles.cardPercent}>
-          {percent}%
+    <Animated.View
+      entering={FadeInDown.delay(Motion.base + index * Motion.stagger).duration(Motion.base)}
+      style={styles.cardSlot}>
+      <PressableScale
+        onPress={() => router.push(`/lab/${lab}`)}
+        haptic
+        accessibilityRole="button"
+        accessibilityLabel={`${LAB_NAMES[lab]}, ${percent}%`}
+        style={[styles.card, { backgroundColor: colors.soft }]}>
+        <View style={[styles.symbolBadge, { backgroundColor: colors.main }]}>
+          <ThemedText style={styles.symbolText}>{OPERATION_SYMBOL[lab]}</ThemedText>
+        </View>
+        <ThemedText type="smallBold" style={styles.cardTitle}>
+          {LAB_NAMES[lab]}
         </ThemedText>
-      </View>
-    </Pressable>
+        <ThemedText type="small" style={styles.cardRank}>
+          {progress.rank}
+        </ThemedText>
+        <View style={styles.cardMeter}>
+          <MasteryMeter value={percent} from={0} color={colors.main} height={8} />
+          <ThemedText type="small" style={styles.cardPercent}>
+            {percent}%
+          </ThemedText>
+        </View>
+      </PressableScale>
+    </Animated.View>
   );
 });
 
@@ -160,8 +161,11 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: Spacing.three,
   },
-  card: {
+  cardSlot: {
     flexBasis: '46%',
+    flexGrow: 1,
+  },
+  card: {
     flexGrow: 1,
     borderRadius: Spacing.four,
     padding: Spacing.three,
@@ -171,10 +175,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.08,
     shadowRadius: 6,
     elevation: 2,
-  },
-  cardPressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.97 }],
   },
   symbolBadge: {
     width: 44,

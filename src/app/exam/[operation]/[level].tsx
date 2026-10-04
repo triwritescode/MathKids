@@ -1,19 +1,23 @@
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { X } from 'lucide-react-native';
-import { useRef, useState } from 'react';
+import { Award, X } from 'lucide-react-native';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import Animated, { FadeInDown, FadeInRight, FadeInUp, ZoomIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MasteryMeter } from '@/components/mastery-meter';
+import { AnswerLine } from '@/components/motion/answer-line';
+import { Confetti } from '@/components/motion/confetti';
+import { CountUp } from '@/components/motion/count-up';
+import { PressableScale } from '@/components/motion/pressable-scale';
 import { Numpad } from '@/components/numpad';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { LabColors } from '@/constants/labs';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { MaxContentWidth, Motion, Spacing } from '@/constants/theme';
 import { getSkill } from '@/curriculum';
 import { buildExam, ExamAnswer, judgeExam } from '@/curriculum/exam';
-import { rankFor } from '@/curriculum/mastery';
 import { Operation } from '@/curriculum/types';
 import { useTheme } from '@/hooks/use-theme';
 import { strings } from '@/i18n/strings.id';
@@ -32,6 +36,8 @@ export default function Ujian() {
   const passLevel = useProgress((s) => s.passLevel);
   const touchStreak = useProgress((s) => s.touchStreak);
   const addDiamonds = useProgress((s) => s.addDiamonds);
+  // Read after passLevel() so the verdict shows the rank actually earned.
+  const rank = useProgress((s) => s.labs[lab].rank);
 
   const [questions] = useState(() => buildExam(lab, level));
   const [index, setIndex] = useState(0);
@@ -70,39 +76,59 @@ export default function Ujian() {
     }
   }
 
+  // Stable numpad callbacks so the memoized Numpad doesn't re-render on every
+  // keystroke. submit() closes over fresh state, so route it through a ref.
+  const submitRef = useRef(submit);
+  useLayoutEffect(() => {
+    submitRef.current = submit;
+  });
+  const onSubmit = useCallback(() => submitRef.current(), []);
+  const onDigit = useCallback((d: string) => setInput((cur) => (cur.length < 6 ? cur + d : cur)), []);
+  const onBackspace = useCallback(() => setInput((cur) => cur.slice(0, -1)), []);
+
   if (finished) {
     const verdict = judgeExam(answers);
     const failedLevel = verdict.failedLevelId ? getSkill(verdict.failedLevelId) : undefined;
     return (
       <ThemedView style={styles.container}>
         <SafeAreaView style={[styles.safeArea, styles.verdictWrap]}>
-          <View style={[styles.verdictCard, { backgroundColor: theme.backgroundElement }]}>
+          <Animated.View
+            entering={(verdict.passed ? ZoomIn : FadeInDown).duration(Motion.base)}
+            style={[styles.verdictCard, { backgroundColor: theme.backgroundElement }]}>
+            {verdict.passed && (
+              <Animated.View
+                entering={ZoomIn.delay(Motion.base).duration(Motion.base)}
+                style={[styles.awardBadge, { backgroundColor: colors.main }]}>
+                <Award color="#fff" size={40} strokeWidth={2.2} />
+              </Animated.View>
+            )}
             <ThemedText type="subtitle" style={styles.verdictTitle}>
               {verdict.passed ? strings.lulus : strings.hampir}
             </ThemedText>
-            <ThemedText themeColor="textSecondary">
-              {strings.examScore(verdict.correctCount, answers.length)}
-            </ThemedText>
+            <CountUp
+              value={verdict.correctCount}
+              from={0}
+              themeColor="textSecondary"
+              format={(n) => strings.examScore(n, answers.length)}
+            />
 
             {verdict.passed ? (
               <>
-                <ThemedText type="smallBold" style={{ color: colors.main }}>
-                  {strings.naikTingkat(level + 1)}
-                </ThemedText>
-                <ThemedText type="small" themeColor="textSecondary">
-                  {strings.rankBaru(rankFor(lab, [level]))}
-                </ThemedText>
-                <Pressable
+                <Animated.View entering={FadeInUp.delay(Motion.slow).duration(Motion.base)} style={styles.rankBlock}>
+                  <ThemedText type="smallBold" style={{ color: colors.main }}>
+                    {strings.naikTingkat(level + 1)}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {strings.rankBaru(rank)}
+                  </ThemedText>
+                </Animated.View>
+                <PressableScale
                   onPress={() => router.back()}
-                  style={({ pressed }) => [
-                    styles.button,
-                    { backgroundColor: colors.main },
-                    pressed && styles.pressed,
-                  ]}>
+                  style={[styles.button, { backgroundColor: colors.main }]}>
                   <ThemedText type="smallBold" style={{ color: '#fff' }}>
                     {strings.lanjut}
                   </ThemedText>
-                </Pressable>
+                </PressableScale>
               </>
             ) : (
               <>
@@ -111,34 +137,27 @@ export default function Ujian() {
                     {strings.perluDikuatkan(failedLevel.labelId)}
                   </ThemedText>
                 )}
-                <Pressable
+                <PressableScale
                   onPress={() =>
                     failedLevel
                       ? router.replace(`/practice/${lab}/${failedLevel.id}`)
                       : router.back()
                   }
-                  style={({ pressed }) => [
-                    styles.button,
-                    { backgroundColor: colors.main },
-                    pressed && styles.pressed,
-                  ]}>
+                  style={[styles.button, { backgroundColor: colors.main }]}>
                   <ThemedText type="smallBold" style={{ color: '#fff' }}>
                     {strings.latihanLagi}
                   </ThemedText>
-                </Pressable>
-                <Pressable
+                </PressableScale>
+                <PressableScale
                   onPress={() => router.back()}
-                  style={({ pressed }) => [
-                    styles.button,
-                    { backgroundColor: theme.backgroundSelected },
-                    pressed && styles.pressed,
-                  ]}>
+                  style={[styles.button, { backgroundColor: theme.backgroundSelected }]}>
                   <ThemedText type="smallBold">{strings.kembali}</ThemedText>
-                </Pressable>
+                </PressableScale>
               </>
             )}
-          </View>
+          </Animated.View>
         </SafeAreaView>
+        {verdict.passed && <Confetti seed={level * 31 + verdict.correctCount} />}
       </ThemedView>
     );
   }
@@ -166,16 +185,16 @@ export default function Ujian() {
           <ThemedText type="small" themeColor="textSecondary" style={styles.rules}>
             {strings.ujianRules}
           </ThemedText>
-          <ThemedText style={styles.question}>
-            {question.prompt} = {input || '…'}
-          </ThemedText>
+          <Animated.View key={index} entering={FadeInRight.duration(Motion.base)}>
+            <AnswerLine prompt={question.prompt} input={input} />
+          </Animated.View>
         </View>
 
         <View style={styles.numpadWrap}>
           <Numpad
-            onDigit={(d) => input.length < 6 && setInput(input + d)}
-            onBackspace={() => setInput(input.slice(0, -1))}
-            onSubmit={submit}
+            onDigit={onDigit}
+            onBackspace={onBackspace}
+            onSubmit={onSubmit}
             submitDisabled={!input}
             accentColor={colors.main}
           />
@@ -218,12 +237,6 @@ const styles = StyleSheet.create({
   rules: {
     textAlign: 'center',
   },
-  question: {
-    fontSize: 44,
-    lineHeight: 56,
-    fontWeight: 800,
-    textAlign: 'center',
-  },
   numpadWrap: {
     paddingTop: Spacing.two,
   },
@@ -244,7 +257,15 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two + 2,
     alignItems: 'center',
   },
-  pressed: {
-    opacity: 0.7,
+  awardBadge: {
+    alignSelf: 'center',
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rankBlock: {
+    gap: Spacing.one,
   },
 });

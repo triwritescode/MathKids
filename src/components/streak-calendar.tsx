@@ -1,10 +1,11 @@
 import { Flame } from 'lucide-react-native';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { StreakColor } from '@/constants/labs';
-import { Spacing } from '@/constants/theme';
+import { Motion, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { strings } from '@/i18n/strings.id';
 import { computeStreak, shiftISO, useProgress } from '@/state/progress';
@@ -24,6 +25,15 @@ export function StreakCalendar() {
   const streak = useMemo(() => computeStreak(activeDates), [activeDates]);
 
   const today = todayISO();
+  const doneToday = activeSet.has(today);
+
+  // The flame celebrates once when today's practice is (or becomes) done.
+  const flame = useSharedValue(1);
+  useEffect(() => {
+    if (!doneToday) return;
+    flame.value = withSequence(withTiming(1.25, { duration: Motion.base }), withSpring(1, Motion.pop));
+  }, [doneToday, flame]);
+  const flameStyle = useAnimatedStyle(() => ({ transform: [{ scale: flame.value }] }));
 
   // Monday-first week containing today. JS getUTCDay: 0=Sun..6=Sat → shift Mon=0.
   const week = useMemo(() => {
@@ -35,16 +45,16 @@ export function StreakCalendar() {
   const subtitle =
     streak === 0
       ? strings.streakNone
-      : activeSet.has(today)
+      : doneToday
         ? strings.streakTodayDone
         : strings.streakKeep;
 
   return (
     <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
       <View style={styles.header}>
-        <View style={[styles.flameBadge, { backgroundColor: `${StreakColor}22` }]}>
+        <Animated.View style={[styles.flameBadge, { backgroundColor: `${StreakColor}22` }, flameStyle]}>
           <Flame color={StreakColor} fill={StreakColor} size={24} />
-        </View>
+        </Animated.View>
         <View style={styles.headerText}>
           <ThemedText type="smallBold" style={{ color: StreakColor, fontSize: 18 }}>
             {strings.streakDays(streak)}

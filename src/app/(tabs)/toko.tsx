@@ -1,14 +1,19 @@
 import * as Haptics from 'expo-haptics';
 import { StatusBar } from 'expo-status-bar';
 import { Check, Gem } from 'lucide-react-native';
-import { memo, useCallback, useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SparkleBurst } from '@/components/motion/confetti';
+import { DiamondCounter } from '@/components/motion/diamond-counter';
+import { PressableScale } from '@/components/motion/pressable-scale';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { DiamondColor } from '@/constants/labs';
 import {
+  RARITY_COLOR,
   RARITY_ORDER,
   RARITY_PRICE,
   Rarity,
@@ -16,7 +21,7 @@ import {
   STICKERS,
   stickersByRarity,
 } from '@/constants/stickers';
-import { AccentColor, MaxContentWidth, Spacing } from '@/constants/theme';
+import { AccentColor, MaxContentWidth, Motion, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { strings } from '@/i18n/strings.id';
 import { useProgress } from '@/state/progress';
@@ -51,6 +56,7 @@ export default function Toko() {
       Haptics.notificationAsync(
         ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error
       );
+      return ok;
     },
     [buySticker]
   );
@@ -69,12 +75,7 @@ export default function Toko() {
               {strings.tokoTitle}
             </ThemedText>
             <ThemedText style={styles.heroSub}>{strings.tokoSub}</ThemedText>
-            <View style={styles.balanceChip}>
-              <Gem color="#fff" fill="#fff" size={20} />
-              <ThemedText type="smallBold" style={styles.balanceText}>
-                {diamonds.toLocaleString('id-ID')}
-              </ThemedText>
-            </View>
+            <DiamondCounter value={diamonds} style={styles.balanceChip} textStyle={styles.balanceText} />
           </View>
 
           <View style={styles.body}>
@@ -126,16 +127,49 @@ const StickerCard = memo(function StickerCard({
   sticker: Sticker;
   owned: boolean;
   affordable: boolean;
-  onBuy: (id: string) => void;
+  // Returns whether the purchase went through.
+  onBuy: (id: string) => boolean;
   theme: Theme;
 }) {
   const price = RARITY_PRICE[sticker.rarity];
+
+  // Bought: the sticker pops with a sparkle burst. Can't afford: a gentle
+  // wobble ("not yet"), never an error screen.
+  const scale = useSharedValue(1);
+  const tilt = useSharedValue(0);
+  const [burst, setBurst] = useState(0);
+  const tileStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }, { rotate: `${tilt.value}deg` }],
+  }));
+
+  function onPress() {
+    if (!affordable) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      tilt.set(
+        withSequence(
+          withTiming(-6, { duration: 70 }),
+          withTiming(6, { duration: 70 }),
+          withTiming(-3, { duration: 70 }),
+          withTiming(0, { duration: 70 })
+        )
+      );
+      return;
+    }
+    if (onBuy(sticker.id)) {
+      scale.set(withSequence(withTiming(1.25, { duration: Motion.fast }), withSpring(1, Motion.pop)));
+      setBurst((b) => b + 1);
+    }
+  }
+
   return (
     <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
       <View style={[styles.stickerTile, { backgroundColor: theme.backgroundSelected }]}>
-        <ThemedText style={[styles.stickerEmoji, !owned && !affordable && styles.dim]}>
-          {sticker.id}
-        </ThemedText>
+        <Animated.View style={tileStyle}>
+          <ThemedText style={[styles.stickerEmoji, !owned && !affordable && styles.dim]}>
+            {sticker.id}
+          </ThemedText>
+        </Animated.View>
+        {burst > 0 && <SparkleBurst key={burst} color={RARITY_COLOR[sticker.rarity]} seed={burst} />}
       </View>
       {owned ? (
         <View
@@ -148,24 +182,19 @@ const StickerCard = memo(function StickerCard({
           </ThemedText>
         </View>
       ) : (
-        <Pressable
-          onPress={() => onBuy(sticker.id)}
-          disabled={!affordable}
+        <PressableScale
+          onPress={onPress}
           accessibilityRole="button"
           accessibilityLabel={`${sticker.id} — ${price}`}
           accessibilityState={{ disabled: !affordable }}
-          style={({ pressed }) => [
-            styles.buyBtn,
-            { backgroundColor: affordable ? AccentColor : theme.backgroundSelected },
-            pressed && affordable && styles.pressed,
-          ]}>
+          style={[styles.buyBtn, { backgroundColor: affordable ? AccentColor : theme.backgroundSelected }]}>
           <Gem color={affordable ? '#fff' : theme.textSecondary} fill={affordable ? '#fff' : theme.textSecondary} size={13} />
           <ThemedText
             type="small"
             style={[styles.buyLabel, { color: affordable ? '#fff' : theme.textSecondary }]}>
             {price}
           </ThemedText>
-        </Pressable>
+        </PressableScale>
       )}
     </View>
   );
@@ -301,8 +330,5 @@ const styles = StyleSheet.create({
   buyLabel: {
     fontWeight: '700',
     fontSize: 12,
-  },
-  pressed: {
-    opacity: 0.7,
   },
 });
