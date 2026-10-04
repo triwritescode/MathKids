@@ -23,6 +23,7 @@ import {
 } from '@/constants/stickers';
 import { AccentColor, MaxContentWidth, Motion, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { playSfx } from '@/lib/sfx';
 import { strings } from '@/i18n/strings.id';
 import { useProgress } from '@/state/progress';
 
@@ -53,6 +54,7 @@ export default function Toko() {
   const onBuy = useCallback(
     (id: string) => {
       const ok = buySticker(id);
+      if (ok) playSfx('buy');
       Haptics.notificationAsync(
         ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error
       );

@@ -32,6 +32,7 @@ import { createSampler, getSkill } from '@/curriculum';
 import { sessionDiamonds } from '@/curriculum/mastery';
 import { Operation, Question } from '@/curriculum/types';
 import { useTheme } from '@/hooks/use-theme';
+import { playSfx } from '@/lib/sfx';
 import { strings } from '@/i18n/strings.id';
 import { useProgress } from '@/state/progress';
 
@@ -92,6 +93,7 @@ export default function LatihanTerarah() {
     setAnswered((n) => n + 1);
     if (correct) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      playSfx('correct');
       // .set() rather than .value= — React Compiler-safe mutation of a shared value.
       bounce.set(withSequence(withTiming(1.08, { duration: 120 }), withSpring(1, Motion.pop)));
       setCorrectCount((n) => n + 1);
@@ -100,6 +102,7 @@ export default function LatihanTerarah() {
       setPhase('correct');
     } else {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      playSfx('wrong');
       nudge.set(
         withSequence(
           withTiming(-8, { duration: 60 }),
@@ -175,7 +178,8 @@ export default function LatihanTerarah() {
     // Full rate while learning, quarter rate reviewing an already-mastered skill.
     const reward = sessionDiamonds(correctCount, masteryStart);
     if (reward > 0) addDiamonds(reward);
-  }, [phase, touchStreak, addDiamonds, correctCount, masteryStart]);
+    if (masteryNow >= 100 && masteryStart < 100) playSfx('levelup');
+  }, [phase, touchStreak, addDiamonds, correctCount, masteryStart, masteryNow]);
 
   function restart() {
     awarded.current = false;

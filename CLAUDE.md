@@ -19,6 +19,7 @@ pnpm web              # expo start --web
 pnpm lint             # expo lint (eslint-config-expo flat config)
 pnpm test             # jest (jest-expo preset); Supabase is globally mocked in jest.setup.js
 DB_URL=postgres://… pnpm test:db   # SQL security regression tests (supabase/tests/), rolled back
+pnpm build:sfx        # regenerate assets/sounds/*.wav (synthesized by scripts/gen-sfx.mjs; commit them)
 ```
 
 Unit tests live in `__tests__/` next to the code (`src/state`, `src/curriculum`, `plugins`);
@@ -123,6 +124,24 @@ gates progression).
   new account inherits the guest profile; an existing account's profile wins and progress is
   merged. Guest sign-out wipes local progress (UI confirms). Calls
   `startProgressSync`/`stopProgressSync` around session changes.
+
+- `settings.ts` — `useSettings`: device-local preferences (`soundOn`), persisted to AsyncStorage
+  (`labmatematika-settings`), deliberately **not** synced.
+
+### Motion, celebration & sound
+
+- `src/components/motion/` — shared Reanimated building blocks: `PressableScale` (app-wide springy
+  press; static styles only), `CountUp`/`useCountUp`, `DiamondCounter`, `AnswerLine` (digit pop),
+  `PulseRing` ("start here"), `Confetti`/`SparkleBurst` (no extra dependency; particle math is pure
+  in `src/lib/confetti.ts`). Tokens: `Motion` in `src/constants/theme.ts`. Mutate shared values
+  from event handlers with `.set()` (React Compiler lint). Celebrate mastery milestones only
+  (skill reaches 100%, exam pass) and keep feedback non-punitive — wrong answers get a soft
+  nudge, never a harsh shake (specs §13–14). Confetti/sparkles/counters skip under reduce motion.
+- `src/lib/sfx.ts` — `playSfx('correct' | 'wrong' | 'levelup' | 'buy')` via `expo-audio`, players
+  preloaded once (`initSfx` in root layout), mixes with other audio, respects the silent switch,
+  silent on any failure, gated by `useSettings.soundOn` (toggle in Pengguna). The `expo-audio`
+  plugin is configured in `app.json` with **no** microphone/background-playback permissions —
+  keep it that way (kids app); adding `expo-audio` required a native rebuild.
 
 ### Routing (`src/app/`, Expo Router, typed routes enabled)
 

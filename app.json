@@ -37,7 +37,15 @@
       "expo-image",
       "expo-status-bar",
       "expo-web-browser",
-      "./plugins/with-release-signing.js"
+      "./plugins/with-release-signing.js",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

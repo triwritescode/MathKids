@@ -119,6 +119,8 @@ export const strings = {
   simpanProgresIsi:
     'Masuk dengan Google agar progresmu aman dan bisa dipakai di perangkat lain.',
   simpanProgresTombol: 'Simpan dengan Google',
+  efekSuara: 'Efek Suara',
+  efekSuaraSub: 'Bunyi saat menjawab dan naik level',
   keluarTamuJudul: 'Keluar dari mode tamu?',
   keluarTamuKonfirmasi:
     'Progres, berlian, dan stiker di perangkat ini akan hilang. Masuk dengan Google dulu jika ingin menyimpannya.',

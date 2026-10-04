@@ -20,6 +20,7 @@ import { getSkill } from '@/curriculum';
 import { buildExam, ExamAnswer, judgeExam } from '@/curriculum/exam';
 import { Operation } from '@/curriculum/types';
 import { useTheme } from '@/hooks/use-theme';
+import { playSfx } from '@/lib/sfx';
 import { strings } from '@/i18n/strings.id';
 import { useProgress } from '@/state/progress';
 
@@ -67,6 +68,7 @@ export default function Ujian() {
       const verdict = judgeExam(nextAnswers);
       if (verdict.passed) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        playSfx('levelup');
         passLevel(lab, level);
       }
       touchStreak();

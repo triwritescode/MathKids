@@ -7,6 +7,7 @@ import { useColorScheme } from 'react-native';
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { ErrorFallback } from '@/components/error-fallback';
 import { hydrateBankCache, refreshBankFromRemote } from '@/curriculum/bank';
+import { initSfx } from '@/lib/sfx';
 import { useAuth } from '@/state/auth';
 
 // expo-router renders this instead of a white screen when any child route
@@ -64,6 +65,11 @@ export default function RootLayout() {
   // so this runs regardless of auth; foreground re-pulls are handled in sync.ts.
   useEffect(() => {
     void hydrateBankCache().then(() => refreshBankFromRemote());
+  }, []);
+
+  // Preload sound effects so the first correct answer plays instantly.
+  useEffect(() => {
+    initSfx();
   }, []);
 
   useEffect(() => {

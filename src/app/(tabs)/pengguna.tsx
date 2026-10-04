@@ -19,9 +19,11 @@ import {
   User,
   UserPlus,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react-native';
 import { memo, ReactNode, useMemo } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GoogleSigninButton } from '@/components/google-signin-button';
@@ -36,6 +38,7 @@ import { ageFromISO } from '@/lib/age';
 import { useAuth } from '@/state/auth';
 import { useFriends } from '@/state/friends';
 import { useCurrentStreak, useProgress } from '@/state/progress';
+import { useSettings } from '@/state/settings';
 
 // Deterministic avatar color from an id — a friend always looks the same here
 // and on the Teman screen.
@@ -56,6 +59,8 @@ export default function Pengguna() {
   const deleteAccount = useAuth((s) => s.deleteAccount);
   const isGuest = useAuth((s) => s.account === 'guest');
   const authError = useAuth((s) => s.error);
+  const soundOn = useSettings((s) => s.soundOn);
+  const setSoundOn = useSettings((s) => s.setSoundOn);
   const streak = useCurrentStreak();
 
   // A guest's progress exists only on this device — leaving guest mode loses it.
@@ -360,6 +365,33 @@ export default function Pengguna() {
                 </ThemedText>
                 <ChevronRight color={AccentColor} size={18} strokeWidth={2.4} />
               </Pressable>
+            </View>
+
+            {/* Settings */}
+            <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
+              <View style={styles.saveRow}>
+                <View style={styles.stickerEmptyIcon}>
+                  {soundOn ? (
+                    <Volume2 color={AccentColor} size={22} strokeWidth={2.4} />
+                  ) : (
+                    <VolumeX color={theme.textSecondary} size={22} strokeWidth={2.4} />
+                  )}
+                </View>
+                <View style={styles.friendText}>
+                  <ThemedText type="smallBold" style={styles.cardTitle}>
+                    {strings.efekSuara}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {strings.efekSuaraSub}
+                  </ThemedText>
+                </View>
+                <Switch
+                  value={soundOn}
+                  onValueChange={setSoundOn}
+                  trackColor={{ true: AccentColor, false: theme.backgroundSelected }}
+                  accessibilityLabel={strings.efekSuara}
+                />
+              </View>
             </View>
 
             {/* Sign out */}
