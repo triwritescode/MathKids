@@ -17,13 +17,16 @@ pnpm android          # expo run:android (dev build required — see below)
 pnpm ios              # expo run:ios
 pnpm web              # expo start --web
 pnpm lint             # expo lint (eslint-config-expo flat config)
+pnpm test             # jest (jest-expo preset); Supabase is globally mocked in jest.setup.js
+DB_URL=postgres://… pnpm test:db   # SQL security regression tests (supabase/tests/), rolled back
 ```
 
-No test suite exists in this repo currently.
+Unit tests live in `__tests__/` next to the code (`src/state`, `src/curriculum`, `plugins`);
+the shared fake Supabase client is `test/supabase-mock.ts`.
 
 Native Google Sign-In requires a **development build**, not Expo Go:
 ```bash
-npx expo prebuild --clean   # regenerate android/ (already committed, only needed after native config changes)
+npx expo prebuild --clean   # regenerate android/ (gitignored; only needed after native config changes)
 npx expo run:android
 ```
 See `docs/SETUP.md` for full Supabase + Google OAuth credential wiring, and `docs/BUILD.md` for
@@ -50,7 +53,10 @@ spec**:
 - **Plain StyleSheet + theme tokens** (`src/constants/theme.ts`), not NativeWind.
 - **Toko (sticker shop) tab exists** — spec forbids coins/gacha, but the user explicitly requested
   a diamond-funded sticker shop, overriding that. Diamonds are earned per correct answer at
-  practice/exam session end (`addDiamonds`); practice uses `sessionDiamonds()` — full rate while
+  practice/exam session end (`addDiamonds`). The balance is **derived**, never stored as truth:
+  `diamonds = balanceOf(diamondsEarned, ownedStickers)` — earned is monotonic (max-merged, server
+  trigger enforces it) and stickers are a union, so a sync pull can't refund a purchase. Never
+  change an existing sticker's rarity (it would shift balances). Practice uses `sessionDiamonds()` — full rate while
   learning, quarter rate (min 1) reviewing an already-mastered level, so a finished skill can't be
   farmed. Spent in Toko (`buySticker`) on a 100-sticker emoji catalog across 5 rising-price rarity
   tiers (`src/constants/stickers.ts`, sticker id = the emoji glyph); owned stickers show in
@@ -114,15 +120,26 @@ gates progression).
 ### Routing (`src/app/`, Expo Router, typed routes enabled)
 
 Route groups: `(auth)` (login), `(onboarding)` (first-run profile setup), `(tabs)` (Beranda,
-Laboratorium, Kejuaraan, Pengguna — main app shell). Plus stack screens outside the tab bar:
+Laboratorium, Toko, Pengguna — main app shell). Also `friends/` (Teman list + add by code). Plus stack screens outside the tab bar:
 `lab/[operation]` (Peta Keahlian / skill map per lab), `practice/[operation]/[level]` (Latihan
 Terarah core loop), `exam/[operation]/[tingkat]` (Ujian Kenaikan Tingkat).
 
 ### Supabase (`src/lib/supabase.ts`, `supabase/schema.sql`)
 
-Tables: `profiles`, `level_mastery`, `lab_meta`, `tingkat_passed`, `active_days`, `user_stats` —
-every sync-relevant table carries `deleted` for tombstone-style soft deletes and RLS scoped to
-`auth.uid() = user_id`. Anonymous-first auth model; Google linking is optional. See
+Migrations in `supabase/migrations/` are the source of truth; `schema.sql` is a copy-paste
+snapshot of all of them (keep §8 identical to the latest hardening migration).
+
+Tables: `profiles`, `skill_mastery`, `lab_meta`, `levels_passed`, `active_days`, `user_stats`,
+`owned_stickers`, `questions` (global, read-only), `friendships`, `friend_request_attempts` —
+every sync table carries `deleted` for tombstones and own-rows RLS (`auth.uid() = user_id`).
+Security invariants (`migrations/20261004120000_security_hardening.sql`, tested by
+`supabase/tests/security_test.sql`): sync row ids must start with the owner's uid (CHECK);
+clients can't write `profiles.friend_code`; all RPCs are `authenticated`-only and
+NULL-auth-safe; cross-user reads go only through SECURITY DEFINER RPCs (outgoing friend
+requests never reveal the addressee until accepted; requests are rate limited);
+`delete_my_account()` cascades everything. Release APKs are signed via
+`plugins/with-release-signing.js` (private upload key, see `docs/BUILD.md`) — never the
+template debug keystore. Google sign-in only (native). See
 `docs/SETUP.md` for provisioning a project and wiring Google OAuth end-to-end.
 
 ## Path aliases

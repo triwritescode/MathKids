@@ -37,9 +37,12 @@
     "zustand": "^5.0.14"
   },
   "devDependencies": {
+    "@types/jest": "29.5.14",
     "@types/react": "~19.2.2",
     "eslint": "^9.39.4",
     "eslint-config-expo": "~57.0.2",
+    "jest": "~29.7.0",
+    "jest-expo": "~57.0.5",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -50,8 +53,24 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "build:bank": "node ./scripts/build-question-bank.mjs",
-    "seed:questions": "node --env-file-if-exists=.env.local ./scripts/seed-questions.mjs",
-    "build": "cd ./android && ./gradlew assembleRelease && cd .."
+    "seed:questions": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.seed.local ./scripts/seed-questions.mjs",
+    "build": "cd ./android && ./gradlew assembleRelease && cd ..",
+    "test": "jest",
+    "test:db": "psql \"$DB_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/security_test.sql"
   },
-  "private": true
+  "private": true,
+  "jest": {
+    "preset": "jest-expo",
+    "setupFiles": [
+      "<rootDir>/jest.setup.js"
+    ],
+    "moduleNameMapper": {
+      "^@/(.*)$": "<rootDir>/src/$1"
+    },
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "/android/",
+      "/ios/"
+    ]
+  }
 }

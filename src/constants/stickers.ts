@@ -71,6 +71,23 @@ export function priceOf(id: string): number {
   return s ? RARITY_PRICE[s.rarity] : 0;
 }
 
+/** Total diamonds spent on a set of owned stickers. */
+export function spentOn(owned: Iterable<string>): number {
+  let total = 0;
+  for (const id of owned) total += priceOf(id);
+  return total;
+}
+
+/**
+ * Spendable balance. Derived (earned − spent) rather than stored, so purchases
+ * converge across devices: earned only grows (max-merge) and owned stickers are
+ * a union, so a pull can never "refund" a sticker bought on this device.
+ * NOTE: never change an existing sticker's rarity — balances would shift.
+ */
+export function balanceOf(earned: number, owned: Iterable<string>): number {
+  return Math.max(0, earned - spentOn(owned));
+}
+
 /** Catalog grouped by rarity, each group in catalog order — for sectioned lists. */
 export function stickersByRarity(): Record<Rarity, Sticker[]> {
   const groups: Record<Rarity, Sticker[]> = {

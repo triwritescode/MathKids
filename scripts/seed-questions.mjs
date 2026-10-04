@@ -3,8 +3,10 @@
 // `questions` table. Idempotent: upserts by `code`. Run after editing the CSVs
 // so remote clients pull the updates (see src/curriculum/bank.ts).
 //
-// `pnpm seed:questions` auto-loads .env.local (Node --env-file-if-exists). Put
-// the service-role key there (bypasses RLS — the table is client-read-only):
+// `pnpm seed:questions` auto-loads .env.local + .env.seed.local (Node
+// --env-file-if-exists). Put the service-role key in .env.seed.local — never in
+// .env.local, which Expo loads for every app build (bypasses RLS — the table is
+// client-read-only):
 //   SUPABASE_SERVICE_ROLE_KEY=...   (SUPABASE_URL falls back to the public URL)
 //
 // SECURITY: never commit the service-role key or run this from the app.
@@ -20,7 +22,7 @@ const url = process.env.SUPABASE_URL || process.env.EXPO_PUBLIC_SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
 if (!url || !key) {
   console.error(
-    'Missing env. Add SUPABASE_SERVICE_ROLE_KEY to .env.local (SUPABASE_URL ' +
+    'Missing env. Add SUPABASE_SERVICE_ROLE_KEY to .env.seed.local (SUPABASE_URL ' +
       'defaults to EXPO_PUBLIC_SUPABASE_URL). See .env.example.'
   );
   process.exit(1);

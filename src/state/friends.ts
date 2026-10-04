@@ -31,6 +31,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   cannot_add_self: 'Itu kodemu sendiri, lho!',
   already_friends: 'Kalian sudah berteman.',
   request_exists: 'Permintaan sudah dikirim sebelumnya.',
+  rate_limited: 'Terlalu banyak percobaan. Coba lagi nanti, ya.',
   not_authenticated: 'Sesi tidak ditemukan. Masuk ulang.',
 };
 
@@ -117,9 +118,14 @@ export const useFriends = create<FriendsState>()((set, get) => ({
       set({ actionError: 'Masukkan kode teman dulu.' });
       return false;
     }
-    const { error } = await supabase.rpc('send_friend_request', { code: trimmed });
+    const { data, error } = await supabase.rpc('send_friend_request', { code: trimmed });
     if (error) {
       set({ actionError: messageFor(error) });
+      return false;
+    }
+    // Unknown codes return null (not an error) so the server can meter guesses.
+    if (!data?.id) {
+      set({ actionError: ERROR_MESSAGES.code_not_found });
       return false;
     }
     await get().load();
@@ -170,24 +176,42 @@ export async function startFriends(userId: string): Promise<void> {
 
   void useFriends.getState().load();
 
-  // Any change to a row I'm part of → re-pull. RLS already scopes what I see, so
-  // subscribing broadly and refetching is simplest and correct.
+  // A request arriving (INSERT, I'm the addressee) or being accepted (UPDATE,
+  // either side) → re-pull. Filtered per column so the server only sends rows I
+  // am part of. DELETE is deliberately not subscribed: Supabase can't filter or
+  // RLS-check delete events, so they'd fan out to every client. Removals and
+  // rejections show up on the next load (screen focus / foreground).
+  const reload = () => void useFriends.getState().load();
   channel = supabase
     .channel(`friendships:${userId}`)
     .on(
       'postgres_changes',
-      { event: '*', schema: 'public', table: 'friendships' },
-      () => void useFriends.getState().load()
+      { event: 'INSERT', schema: 'public', table: 'friendships', filter: `addressee_id=eq.${userId}` },
+      reload
+    )
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'friendships', filter: `addressee_id=eq.${userId}` },
+      reload
+    )
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'friendships', filter: `requester_id=eq.${userId}` },
+      reload
     )
     .subscribe();
 }
 
-/** Stop live updates + clear local friends state. Call before sign-out. */
+/**
+ * Stop live updates + clear local friends state. Call before sign-out. The
+ * cached list holds other children's names, so it's wiped from the device too.
+ */
 export async function stopFriends(): Promise<void> {
   if (channel) {
     await supabase.removeChannel(channel);
     channel = null;
   }
+  if (uid) void AsyncStorage.removeItem(cacheKey(uid));
   uid = null;
   useFriends.setState({
     friends: [],

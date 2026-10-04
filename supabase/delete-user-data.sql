@@ -1,10 +1,7 @@
-do $$
-declare uid uuid := '0c8509cb-b6c7-4b1a-b4ef-c3e1ba7a8beb';
-begin
-  delete from public.skill_mastery  where user_id = uid;
-  delete from public.lab_meta       where user_id = uid;
-  delete from public.levels_passed   where user_id = uid;
-  delete from public.active_days    where user_id = uid;
-  delete from public.user_stats     where user_id = uid;
-  delete from public.profiles       where id = uid;
-end $$;
+-- Admin: delete one user and ALL their data (Supabase SQL Editor, service role).
+-- Users can also do this themselves in-app (Pengguna → Hapus Akun), which calls
+-- public.delete_my_account(). Deleting the auth user cascades to profiles,
+-- every progress table, owned_stickers, friendships and friend_request_attempts.
+--
+-- Replace the placeholder with the user's auth uid before running.
+delete from auth.users where id = '00000000-0000-0000-0000-000000000000';

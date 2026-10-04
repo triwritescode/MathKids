@@ -14,12 +14,13 @@ import {
   Smile,
   Sparkles,
   Store,
+  Trash2,
   User,
   UserPlus,
   Users,
 } from 'lucide-react-native';
 import { memo, ReactNode, useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -50,7 +51,22 @@ export default function Pengguna() {
   const insets = useSafeAreaInsets();
   const profile = useAuth((s) => s.profile);
   const signOut = useAuth((s) => s.signOut);
+  const deleteAccount = useAuth((s) => s.deleteAccount);
   const streak = useCurrentStreak();
+
+  // Irreversible — always behind a destructive confirmation.
+  function confirmDeleteAccount() {
+    Alert.alert(strings.hapusAkunJudul, strings.hapusAkunKonfirmasi, [
+      { text: strings.batal, style: 'cancel' },
+      {
+        text: strings.hapusAkun,
+        style: 'destructive',
+        onPress: async () => {
+          if (!(await deleteAccount())) Alert.alert(strings.hapusAkun, strings.hapusAkunGagal);
+        },
+      },
+    ]);
+  }
   const diamonds = useProgress((s) => s.diamonds);
   const friends = useFriends((s) => s.friends);
   const incomingCount = useFriends((s) => s.incoming.length);
@@ -310,6 +326,18 @@ export default function Pengguna() {
               ]}>
               <LogOut color={theme.text} size={18} />
               <ThemedText type="smallBold">{strings.signOut}</ThemedText>
+            </Pressable>
+
+            {/* Delete account (Play policy: in-app deletion) */}
+            <Pressable
+              onPress={confirmDeleteAccount}
+              accessibilityRole="button"
+              accessibilityLabel={strings.hapusAkun}
+              style={({ pressed }) => [styles.deleteAccount, pressed && styles.pressed]}>
+              <Trash2 color={AccentColor} size={16} />
+              <ThemedText type="small" style={{ color: AccentColor }}>
+                {strings.hapusAkun}
+              </ThemedText>
             </Pressable>
           </View>
         </ScrollView>
@@ -704,6 +732,13 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.three,
     borderRadius: 999,
     borderWidth: 1,
+  },
+  deleteAccount: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.one,
+    paddingVertical: Spacing.two,
   },
   pressed: {
     opacity: 0.7,

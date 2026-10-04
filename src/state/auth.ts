@@ -7,10 +7,12 @@ import {
 import type { Session, User } from '@supabase/supabase-js';
 import { create } from 'zustand';
 
+import { strings } from '@/i18n/strings.id';
 import { supabase } from '@/lib/supabase';
 import { startFriends, stopFriends } from '@/state/friends';
 import { useProgress } from '@/state/progress';
 import {
+  clearProfileSnapshot,
   loadProfileSnapshot,
   saveProfileSnapshot,
   startProgressSync,
@@ -41,6 +43,9 @@ type AuthState = {
   signInWithGoogle: () => Promise<void>;
   saveProfile: (firstName: string, lastName: string, birthDate: string) => Promise<void>;
   signOut: () => Promise<void>;
+  // Permanently delete the account + all server data, then sign out. Returns
+  // false (and leaves the user signed in) if the server call fails.
+  deleteAccount: () => Promise<boolean>;
   clearError: () => void;
 };
 
@@ -126,8 +131,8 @@ export const useAuth = create<AuthState>()((set, get) => {
       if (initialized) return;
       initialized = true;
 
-      supabase.auth.getSession().then(({ data }) => resolveSession(data.session));
-
+      // onAuthStateChange emits INITIAL_SESSION with the restored session, so a
+      // separate getSession() call would resolve (and start sync) twice.
       supabase.auth.onAuthStateChange((_event, session) => {
         resolveSession(session);
       });
@@ -146,7 +151,7 @@ export const useAuth = create<AuthState>()((set, get) => {
         }
 
         const { idToken, user } = response.data;
-        if (!idToken) throw new Error('No ID token returned from Google.');
+        if (!idToken) throw new Error('missing_id_token');
 
         set({
           prefill: {
@@ -162,17 +167,18 @@ export const useAuth = create<AuthState>()((set, get) => {
         if (error) throw error;
         // onAuthStateChange fires → resolveSession sets the next status.
       } catch (err) {
-        let message = 'Gagal masuk. Coba lagi.';
+        // Raw SDK/server messages are English and technical — log them for
+        // developers, show the child a Bahasa message.
+        if (__DEV__) console.warn('[auth] sign-in failed', err);
+        let message = strings.authError;
         if (isErrorWithCode(err)) {
           if (err.code === statusCodes.SIGN_IN_CANCELLED) {
             set({ signingIn: false });
             return;
           }
           if (err.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
-            message = 'Google Play Services tidak tersedia.';
+            message = strings.authNoPlayServices;
           }
-        } else if (err instanceof Error) {
-          message = err.message;
         }
         set({ error: message });
       } finally {
@@ -183,7 +189,7 @@ export const useAuth = create<AuthState>()((set, get) => {
     saveProfile: async (firstName, lastName, birthDate) => {
       const user = get().user;
       if (!user) {
-        set({ error: 'Sesi tidak ditemukan. Masuk ulang.' });
+        set({ error: strings.authSessionMissing });
         return;
       }
       set({ savingProfile: true, error: null });
@@ -205,14 +211,15 @@ export const useAuth = create<AuthState>()((set, get) => {
         await saveProfileSnapshot(user.id, { ...profile, onboarded: true });
         set({ status: 'ready', profile, prefill: null });
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Gagal menyimpan profil.';
-        set({ error: message });
+        if (__DEV__) console.warn('[auth] save profile failed', err);
+        set({ error: strings.profileSaveError });
       } finally {
         set({ savingProfile: false });
       }
     },
 
     signOut: async () => {
+      const userId = get().user?.id;
       try {
         await GoogleSignin.signOut();
       } catch {
@@ -220,11 +227,39 @@ export const useAuth = create<AuthState>()((set, get) => {
       }
       // Flush pending progress + clear local state BEFORE dropping the session,
       // so the final push still has a valid token and the next account starts
-      // clean instead of inheriting this user's rows.
+      // clean instead of inheriting this user's rows. Anything that couldn't be
+      // flushed (offline) stays queued for this user's next sign-in.
       await stopProgressSync();
       await stopFriends();
+      // The cached profile holds the child's name + birth date: don't leave it
+      // on a shared device.
+      if (userId) await clearProfileSnapshot(userId);
       await supabase.auth.signOut();
       set({ status: 'signedOut', session: null, user: null, profile: null, prefill: null });
+    },
+
+    deleteAccount: async () => {
+      const userId = get().user?.id;
+      if (!userId) return false;
+      const { error } = await supabase.rpc('delete_my_account');
+      if (error) {
+        if (__DEV__) console.warn('[auth] delete account failed', error);
+        return false;
+      }
+      // Server data is gone — drop local state without trying to flush it.
+      await stopProgressSync({ discard: true });
+      await stopFriends();
+      await clearProfileSnapshot(userId);
+      try {
+        await GoogleSignin.revokeAccess();
+        await GoogleSignin.signOut();
+      } catch {
+        // Ignore — the account no longer exists either way.
+      }
+      // The auth user is deleted server-side; only clear the local session.
+      await supabase.auth.signOut({ scope: 'local' });
+      set({ status: 'signedOut', session: null, user: null, profile: null, prefill: null });
+      return true;
     },
 
     clearError: () => set({ error: null }),

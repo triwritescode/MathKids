@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-import { priceOf } from '@/constants/stickers';
+import { balanceOf, priceOf, spentOn } from '@/constants/stickers';
 import { ALL_SKILLS, levelsForLab } from '@/curriculum';
 import { clampMastery, masteryDelta, rankFor } from '@/curriculum/mastery';
 import { LabProgress, Operation, SkillMastery } from '@/curriculum/types';
@@ -77,7 +77,7 @@ export type ProgressMutation =
     }
   | { kind: 'level'; lab: Operation; level: number; rank: string; placementDone: boolean }
   | { kind: 'day'; day: string }
-  | { kind: 'diamonds'; total: number }
+  | { kind: 'diamonds'; earned: number; balance: number }
   | { kind: 'sticker'; stickerId: string };
 
 type MutationListener = (m: ProgressMutation) => void;
@@ -101,6 +101,15 @@ export type RemoteProgress = {
   owned: OwnedStickerRow[];
 };
 
+// Lifetime earned from the server stats row. Rows written before
+// diamonds_earned existed (or by an old app version) only carry the balance, so
+// reconstruct earned as balance + what the remote owned stickers cost.
+export function remoteEarned(stats: UserStatsRow | null, remoteOwned: string[]): number {
+  if (!stats || stats.deleted) return 0;
+  const legacy = (stats.diamonds ?? 0) + spentOn(remoteOwned);
+  return Math.max(stats.diamonds_earned ?? 0, legacy);
+}
+
 type ProgressState = {
   childName: string;
   labs: Record<Operation, LabProgress>;
@@ -108,6 +117,10 @@ type ProgressState = {
   // Every day (ISO yyyy-mm-dd, UTC) the user completed a practice/exam session.
   // Source of truth for both the streak count and the calendar widget.
   activeDates: string[];
+  // Lifetime diamonds earned — only ever grows (max-merged across devices).
+  diamondsEarned: number;
+  // Spendable balance, DERIVED: balanceOf(diamondsEarned, ownedStickers). Kept
+  // in state only so screens can select it; every write recomputes it.
   diamonds: number;
   // Sticker ids owned (bought in Toko). Additive/union across devices.
   ownedStickers: string[];
@@ -134,6 +147,7 @@ const initialData = () => ({
   },
   streak: { count: 0, lastActiveDate: '' },
   activeDates: [] as string[],
+  diamondsEarned: 0,
   diamonds: 0,
   ownedStickers: [] as string[],
 });
@@ -197,28 +211,34 @@ export const useProgress = create<ProgressState>()(
       },
 
       addDiamonds: (amount) => {
-        const total = get().diamonds + amount;
-        set({ diamonds: total });
-        emit({ kind: 'diamonds', total });
+        if (amount <= 0) return;
+        const { diamondsEarned, ownedStickers } = get();
+        const earned = diamondsEarned + amount;
+        const balance = balanceOf(earned, ownedStickers);
+        set({ diamondsEarned: earned, diamonds: balance });
+        emit({ kind: 'diamonds', earned, balance });
       },
 
       buySticker: (stickerId) => {
-        const { diamonds, ownedStickers } = get();
+        const { diamonds, diamondsEarned, ownedStickers } = get();
         if (ownedStickers.includes(stickerId)) return false;
         const price = priceOf(stickerId);
         if (price <= 0 || diamonds < price) return false;
-        const total = diamonds - price;
-        set({ diamonds: total, ownedStickers: [...ownedStickers, stickerId] });
-        // Two mutations: the debited balance and the new ownership row.
-        emit({ kind: 'diamonds', total });
+        const owned = [...ownedStickers, stickerId];
+        const balance = balanceOf(diamondsEarned, owned);
+        set({ diamonds: balance, ownedStickers: owned });
+        // Ownership is what debits the balance; the stats row only refreshes the
+        // balance friends see.
         emit({ kind: 'sticker', stickerId });
+        emit({ kind: 'diamonds', earned: diamondsEarned, balance });
         return true;
       },
 
-      // Smart merge of server rows into local state. Additive data (tiers, days)
-      // is a UNION; per-skill mastery is last-write-wins by lastPracticedAt with
-      // attempts kept at max; diamonds take the max. Nothing is ever lost by a
-      // stale device syncing late.
+      // Smart merge of server rows into local state. Additive data (tiers, days,
+      // stickers) is a UNION; per-skill mastery is last-write-wins by
+      // lastPracticedAt with attempts kept at max; diamonds earned take the max
+      // and the balance is re-derived. Nothing is ever lost by a stale device
+      // syncing late, and a pull can never undo a purchase.
       mergeRemote: (remote) =>
         set((state) => {
           const labs = { ...state.labs };
@@ -263,8 +283,11 @@ export const useProgress = create<ProgressState>()(
           const activeDates = [...dates].sort();
 
           // Owned stickers union — additive, never lossy (like active days).
-          const stickers = new Set(state.ownedStickers);
-          for (const r of remote.owned) if (!r.deleted) stickers.add(r.sticker_id);
+          const remoteOwned = remote.owned.filter((r) => !r.deleted).map((r) => r.sticker_id);
+          const stickers = new Set([...state.ownedStickers, ...remoteOwned]);
+          const ownedStickers = [...stickers];
+
+          const diamondsEarned = Math.max(state.diamondsEarned, remoteEarned(remote.stats, remoteOwned));
 
           return {
             labs,
@@ -273,8 +296,9 @@ export const useProgress = create<ProgressState>()(
               count: computeStreak(activeDates),
               lastActiveDate: activeDates.at(-1) ?? '',
             },
-            diamonds: Math.max(state.diamonds, remote.stats?.diamonds ?? 0),
-            ownedStickers: [...stickers],
+            diamondsEarned,
+            diamonds: balanceOf(diamondsEarned, ownedStickers),
+            ownedStickers,
           };
         }),
 
@@ -284,13 +308,15 @@ export const useProgress = create<ProgressState>()(
     {
       name: 'labmatematika-progress',
       storage: createJSONStorage(() => AsyncStorage),
-      version: 3,
+      version: 4,
       // v0 → v1: seed the day-history from the last recorded active day so
       // existing users keep their current streak instead of resetting to 0.
       // v1 → v2: introduce the owned-stickers set (empty for existing users).
       // v2 → v3: curriculum re-keyed from the CSV bank — skill ids and the
       // level ladder changed. Prune orphaned mastery keys / passed levels
       // that no longer exist so stale entries don't linger in the store.
+      // v3 → v4: diamonds become derived (earned − owned sticker prices).
+      // Reconstruct lifetime earned from the stored balance + what was spent.
       migrate: (persisted: any, version) => {
         if (version < 1 && persisted && !persisted.activeDates) {
           const last: string | undefined = persisted?.streak?.lastActiveDate;
@@ -318,6 +344,9 @@ export const useProgress = create<ProgressState>()(
             lp.levelsPassed = passed.filter((t: number) => validLevels.has(t));
             delete lp.tingkatPassed;
           }
+        }
+        if (version < 4 && persisted && persisted.diamondsEarned == null) {
+          persisted.diamondsEarned = (persisted.diamonds ?? 0) + spentOn(persisted.ownedStickers ?? []);
         }
         return persisted;
       },
@@ -353,7 +382,10 @@ export const useProgress = create<ProgressState>()(
           delete (labs[lab] as any).levels;
           delete (labs[lab] as any).tingkatPassed;
         }
-        return { ...current, ...p, labs };
+        const merged = { ...current, ...p, labs };
+        // Balance is derived — never trust a persisted value.
+        merged.diamonds = balanceOf(merged.diamondsEarned ?? 0, merged.ownedStickers ?? []);
+        return merged;
       },
     }
   )

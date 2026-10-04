@@ -16,16 +16,17 @@ import {
 //
 // Writes: every store mutation lands in a persisted OUTBOX (AsyncStorage) and is
 // upserted to Supabase when a flush succeeds. Offline, the outbox simply grows;
-// it survives restarts and flushes after each mutation (debounced), on app
-// foreground, and — when a flush fails offline — via an automatic backoff retry
-// loop that keeps trying until the network returns (no connectivity listener
-// needed).
+// it survives restarts (and sign-out) and flushes after each mutation
+// (debounced), on app foreground, and — when a flush fails offline — via an
+// automatic backoff retry loop that keeps trying until the network returns (no
+// connectivity listener needed). A row the server permanently rejects (4xx:
+// constraint/RLS) is moved to a dead-letter list instead of blocking the queue.
 //
 // Reads: on login and on foreground the engine pulls the user's rows and merges
 // them into the local store (mergeRemote — union/max/LWW, never lossy).
 //
 // Convergence: rows use DETERMINISTIC ids (same fact → same row on any device),
-// so repeated upserts are idempotent and cross-device merge is row-skill
+// so repeated upserts are idempotent and cross-device merge is row-level
 // last-write-wins, with additive data (tiers, days) modeled as union rows.
 // Tables + RLS: supabase/schema.sql §5.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -47,7 +48,10 @@ const PULL_MIN_INTERVAL_MS = 60000; // throttle foreground re-pulls
 
 const outboxKey = (u: string) => `lm-sync:outbox:${u}`;
 const pulledKey = (u: string) => `lm-sync:pulled:${u}`;
+const deadKey = (u: string) => `lm-sync:dead:${u}`;
+const profileKey = (u: string) => `lm-sync:profile:${u}`;
 const LAST_UID_KEY = 'lm-sync:lastUid';
+const DEAD_LETTER_MAX = 50;
 
 let uid: string | null = null;
 let outbox: Record<string, OutboxItem> = {};
@@ -58,6 +62,9 @@ let lastPullAt = 0;
 let retryDelay = RETRY_MIN_MS;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+// In-flight start, so concurrent auth events for the same user can't both pass
+// the `uid === userId` guard while the first start is still awaiting storage.
+let starting: { userId: string; promise: Promise<void> } | null = null;
 
 function persistOutbox() {
   if (uid) void AsyncStorage.setItem(outboxKey(uid), JSON.stringify(outbox));
@@ -96,7 +103,12 @@ function mutationToItems(u: string, m: ProgressMutation): OutboxItem[] {
     case 'day':
       return [{ table: 'active_days', row: { id: `${u}:${m.day}`, user_id: u, day: m.day } }];
     case 'diamonds':
-      return [{ table: 'user_stats', row: { id: u, user_id: u, diamonds: m.total } }];
+      return [
+        {
+          table: 'user_stats',
+          row: { id: u, user_id: u, diamonds: m.balance, diamonds_earned: m.earned },
+        },
+      ];
     case 'sticker':
       return [
         {
@@ -147,7 +159,8 @@ function fullPushItems(u: string): OutboxItem[] {
     }
   }
   for (const day of s.activeDates) items.push(...mutationToItems(u, { kind: 'day', day }));
-  if (s.diamonds > 0) items.push(...mutationToItems(u, { kind: 'diamonds', total: s.diamonds }));
+  if (s.diamondsEarned > 0)
+    items.push(...mutationToItems(u, { kind: 'diamonds', earned: s.diamondsEarned, balance: s.diamonds }));
   for (const stickerId of s.ownedStickers) items.push(...mutationToItems(u, { kind: 'sticker', stickerId }));
   return items;
 }
@@ -179,11 +192,55 @@ async function pullAndMerge(u: string): Promise<boolean> {
   }
 }
 
+export type UpsertOutcome = 'ok' | 'transient' | 'permanent';
+
+/**
+ * Classify an upsert response. Network failures (status 0), auth refresh races
+ * (401), timeouts/throttling (408/429) and server errors (5xx) are worth
+ * retrying; any other 4xx (constraint, RLS, bad column) will fail forever and
+ * must not block the rest of the outbox.
+ */
+export function classifyUpsert(status: number, hasError: boolean): UpsertOutcome {
+  if (!hasError && status >= 200 && status < 300) return 'ok';
+  if (status === 0 || status === 401 || status === 408 || status === 429 || status >= 500)
+    return 'transient';
+  if (status >= 400) return 'permanent';
+  return hasError ? 'transient' : 'ok';
+}
+
+async function upsertRows(table: TableName, rows: OutboxItem['row'][]) {
+  try {
+    const { error, status } = await supabase.from(table).upsert(rows as never);
+    return { outcome: classifyUpsert(status, !!error), code: error?.code ?? '', status };
+  } catch {
+    return { outcome: 'transient' as const, code: '', status: 0 };
+  }
+}
+
+// Drop flushed items — unless a newer write replaced them mid-flight.
+function settle(entries: [string, OutboxItem][]) {
+  for (const [key, item] of entries) if (outbox[key] === item) delete outbox[key];
+  persistOutbox();
+}
+
+async function deadLetter(u: string, item: OutboxItem, status: number, code: string) {
+  try {
+    const list = JSON.parse((await AsyncStorage.getItem(deadKey(u))) ?? '[]') as unknown[];
+    list.push({ ...item, status, code, at: new Date().toISOString() });
+    await AsyncStorage.setItem(deadKey(u), JSON.stringify(list.slice(-DEAD_LETTER_MAX)));
+  } catch {
+    // Best effort — the row is unrecoverable either way.
+  }
+  if (__DEV__) console.warn(`[sync] dropped ${item.table}:${item.row.id} (${status} ${code})`);
+}
+
 async function flush(): Promise<void> {
   if (flushing || !uid) return;
+  const u = uid;
   const entries = Object.entries(outbox);
   if (entries.length === 0) return;
   flushing = true;
+  let retry = false;
   try {
     const byTable = new Map<TableName, [string, OutboxItem][]>();
     for (const [key, item] of entries) {
@@ -191,22 +248,39 @@ async function flush(): Promise<void> {
       group.push([key, item]);
       byTable.set(item.table, group);
     }
+    // Tables are independent: one table failing never blocks the others.
     for (const [table, group] of byTable) {
-      const { error } = await supabase.from(table).upsert(group.map(([, i]) => i.row) as never);
-      if (error) throw error;
-      // Only drop items that weren't replaced by a newer write mid-flight.
-      for (const [key, item] of group) if (outbox[key] === item) delete outbox[key];
-      persistOutbox();
+      const batch = await upsertRows(table, group.map(([, i]) => i.row));
+      if (batch.outcome === 'ok') {
+        settle(group);
+        continue;
+      }
+      if (batch.outcome === 'transient') {
+        retry = true;
+        continue;
+      }
+      // Permanent batch failure: isolate the bad row(s) so the rest still land.
+      for (const entry of group) {
+        const one = await upsertRows(table, [entry[1].row]);
+        if (one.outcome === 'transient') {
+          retry = true;
+          continue;
+        }
+        if (one.outcome === 'permanent') await deadLetter(u, entry[1], one.status, one.code);
+        settle([entry]);
+      }
     }
+  } finally {
+    flushing = false;
+  }
+  if (retry) {
+    scheduleRetry(); // offline or server hiccup — exponential backoff
+  } else {
     retryDelay = RETRY_MIN_MS;
     if (retryTimer) {
       clearTimeout(retryTimer);
       retryTimer = null;
     }
-  } catch {
-    scheduleRetry(); // offline or server error — exponential backoff
-  } finally {
-    flushing = false;
   }
 }
 
@@ -253,8 +327,17 @@ function scheduleDebouncedSync() {
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────────
 /** Start syncing this user's progress. Idempotent per uid; call once signed in. */
-export async function startProgressSync(userId: string): Promise<void> {
-  if (uid === userId) return;
+export function startProgressSync(userId: string): Promise<void> {
+  if (uid === userId) return Promise.resolve();
+  if (starting?.userId === userId) return starting.promise;
+  const promise = doStart(userId).finally(() => {
+    if (starting?.promise === promise) starting = null;
+  });
+  starting = { userId, promise };
+  return promise;
+}
+
+async function doStart(userId: string): Promise<void> {
   if (uid) await stopProgressSync(); // account switch without an explicit sign-out
 
   // If a different account used this device last, drop its leftover local
@@ -263,13 +346,17 @@ export async function startProgressSync(userId: string): Promise<void> {
   if (lastUid && lastUid !== userId) useProgress.getState().resetProgress();
   void AsyncStorage.setItem(LAST_UID_KEY, userId);
 
-  uid = userId;
+  let stored: Record<string, OutboxItem> = {};
   try {
-    outbox = JSON.parse((await AsyncStorage.getItem(outboxKey(userId))) ?? '{}');
+    stored = JSON.parse((await AsyncStorage.getItem(outboxKey(userId))) ?? '{}');
   } catch {
-    outbox = {};
+    stored = {};
   }
-  pulled = (await AsyncStorage.getItem(pulledKey(userId))) === '1';
+  const wasPulled = (await AsyncStorage.getItem(pulledKey(userId))) === '1';
+
+  uid = userId;
+  outbox = stored;
+  pulled = wasPulled;
 
   setMutationListener((m) => {
     if (!uid) return;
@@ -290,8 +377,13 @@ export async function startProgressSync(userId: string): Promise<void> {
 /**
  * Stop syncing + clear this user's local progress. Call BEFORE Supabase
  * signOut so the final best-effort flush still has a valid session.
+ *
+ * Writes that couldn't be flushed (offline sign-out) stay in this user's
+ * persisted outbox and are pushed on their next sign-in — never dropped. Pass
+ * `discard` only when the account itself is gone (deletion).
  */
-export async function stopProgressSync(): Promise<void> {
+export async function stopProgressSync(opts: { discard?: boolean } = {}): Promise<void> {
+  if (starting) await starting.promise.catch(() => {});
   if (!uid) return;
   setMutationListener(null);
   appSub?.remove();
@@ -300,16 +392,20 @@ export async function stopProgressSync(): Promise<void> {
   if (debounceTimer) clearTimeout(debounceTimer);
   retryTimer = debounceTimer = null;
 
-  await flush(); // best-effort: don't lose a just-finished offline session
+  if (!opts.discard) await flush(); // best-effort: don't lose a just-finished session
 
   const u = uid;
+  const unsent = !opts.discard && Object.keys(outbox).length > 0;
   uid = null;
   outbox = {};
   pulled = false;
   retryDelay = RETRY_MIN_MS;
   lastPullAt = 0;
-  void AsyncStorage.removeItem(outboxKey(u));
+  if (!unsent) void AsyncStorage.removeItem(outboxKey(u));
   void AsyncStorage.removeItem(pulledKey(u));
+  if (opts.discard) {
+    void AsyncStorage.multiRemove([deadKey(u), profileKey(u), LAST_UID_KEY]);
+  }
   useProgress.getState().resetProgress();
 }
 
@@ -325,12 +421,17 @@ export type ProfileSnapshot = {
 };
 
 export function saveProfileSnapshot(userId: string, snap: ProfileSnapshot): Promise<void> {
-  return AsyncStorage.setItem(`lm-sync:profile:${userId}`, JSON.stringify(snap));
+  return AsyncStorage.setItem(profileKey(userId), JSON.stringify(snap));
+}
+
+/** Remove the cached profile (child's name + birth date) from the device. */
+export function clearProfileSnapshot(userId: string): Promise<void> {
+  return AsyncStorage.removeItem(profileKey(userId));
 }
 
 export async function loadProfileSnapshot(userId: string): Promise<ProfileSnapshot | null> {
   try {
-    const raw = await AsyncStorage.getItem(`lm-sync:profile:${userId}`);
+    const raw = await AsyncStorage.getItem(profileKey(userId));
     return raw ? (JSON.parse(raw) as ProfileSnapshot) : null;
   } catch {
     return null;

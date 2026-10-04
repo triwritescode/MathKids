@@ -14,8 +14,7 @@ if (!supabaseUrl || !supabaseAnonKey) {
 }
 
 // Typed row shapes for the progress-sync tables (see supabase/schema.sql §5).
-// Every table carries the change-tracking trio Legend-State needs: updated_at,
-// created_at, deleted. `id` is a DETERMINISTIC string (see state/sync.ts) so the
+// Every table carries the change-tracking trio: updated_at, created_at, deleted. `id` is a DETERMINISTIC string (see state/sync.ts) so the
 // same fact converges to one row across devices.
 type SyncMeta = { created_at: string; updated_at: string; deleted: boolean };
 
@@ -68,7 +67,10 @@ export type ActiveDayRow = {
 export type UserStatsRow = {
   id: string;
   user_id: string;
+  // Balance shown to friends (derived client-side: earned − sticker prices).
   diamonds: number;
+  // Lifetime earned; monotonic (server trigger keeps the max).
+  diamonds_earned: number;
 } & SyncMeta;
 
 export type OwnedStickerRow = {
@@ -99,9 +101,11 @@ export type FriendRow = {
   since: string;
 };
 
+// Outgoing requests carry only the code the requester typed: user_id is null
+// and the names are empty until the addressee accepts.
 export type PendingRow = {
   friendship_id: string;
-  user_id: string;
+  user_id: string | null;
   first_name: string;
   last_name: string;
   friend_code: string;
@@ -118,8 +122,8 @@ export type FriendStreakRow = {
   shared_today: boolean;
 };
 
-// Minimal Database generic (GenericSchema-shaped) so supabase-js queries and
-// syncedSupabase infer collection names + row types. Only declares the columns
+// Minimal Database generic (GenericSchema-shaped) so supabase-js queries infer
+// table names + row types. Only declares the columns
 // the app reads/writes.
 type Table<Row> = { Row: Row; Insert: Partial<Row>; Update: Partial<Row>; Relationships: [] };
 
@@ -138,12 +142,14 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
-      send_friend_request: { Args: { code: string }; Returns: FriendshipRow };
+      // Null (or an all-null row) when the code doesn't exist.
+      send_friend_request: { Args: { code: string }; Returns: FriendshipRow | null };
       respond_friend_request: { Args: { friendship_id: string; accept: boolean }; Returns: undefined };
       remove_friend: { Args: { friendship_id: string }; Returns: undefined };
       list_friends: { Args: Record<string, never>; Returns: FriendRow[] };
       list_pending: { Args: Record<string, never>; Returns: PendingRow[] };
       friend_streaks: { Args: Record<string, never>; Returns: FriendStreakRow[] };
+      delete_my_account: { Args: Record<string, never>; Returns: undefined };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;

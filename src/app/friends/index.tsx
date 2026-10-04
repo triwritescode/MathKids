@@ -145,9 +145,10 @@ export default function TemanScreen() {
               <SectionHeader title={strings.menungguKonfirmasi} theme={theme} />
               {outgoing.map((p) => (
                 <View key={p.friendship_id} style={[styles.row, { backgroundColor: theme.backgroundElement }]}>
-                  <Avatar id={p.user_id} name={p.first_name} />
+                  {/* Addressee stays anonymous until they accept: show the code typed. */}
+                  <Avatar id={p.friendship_id} name={p.friend_code} />
                   <View style={styles.rowText}>
-                    <ThemedText type="smallBold">{fullName(p.first_name, p.last_name)}</ThemedText>
+                    <ThemedText type="smallBold">{strings.kodeTemanLabel(p.friend_code)}</ThemedText>
                     <ThemedText type="small" themeColor="textSecondary">
                       {strings.menungguKonfirmasi}
                     </ThemedText>
@@ -200,7 +201,7 @@ function RequestRow({
 }) {
   return (
     <View style={[styles.row, { backgroundColor: theme.backgroundElement }]}>
-      <Avatar id={pending.user_id} name={pending.first_name} />
+      <Avatar id={pending.user_id ?? pending.friendship_id} name={pending.first_name} />
       <View style={styles.rowText}>
         <ThemedText type="smallBold">{fullName(pending.first_name, pending.last_name)}</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">
